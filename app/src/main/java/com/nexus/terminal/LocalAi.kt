@@ -88,6 +88,22 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
+            var previous: ModelState? = null
+            _modelState.collect { state ->
+                if (state == ModelState.Loaded && previous != ModelState.Loaded) {
+                    NoticeCenter.post(
+                        "Assistente AI attivo",
+                        "${ModelSpec.NAME} è caricato e gira in locale."
+                    )
+                }
+                if (state is ModelState.Failed) {
+                    NoticeCenter.post("Errore assistente AI", state.message)
+                }
+                previous = state
+            }
+        }
+
+        viewModelScope.launch {
             events.collect { event ->
                 when (event) {
                     is LlamaHelper.LLMEvent.Loaded ->
@@ -127,6 +143,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 downloadBlocking { isActive }
                 _modelState.value = ModelState.Ready
+                NoticeCenter.post("Modello scaricato", "${ModelSpec.NAME} è pronto all'uso.")
                 loadModel()
             } catch (e: Exception) {
                 if (isActive) {
@@ -152,7 +169,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
             connectTimeout = 20_000
             readTimeout = 30_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "NexusTerminal/1.1")
+            setRequestProperty("User-Agent", "NexusTerminal/1.2")
             if (existing > 0) setRequestProperty("Range", "bytes=$existing-")
         }
 

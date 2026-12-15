@@ -12,8 +12,8 @@ android {
         applicationId = "com.nexus.terminal"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
 
         // La libreria llama.cpp include solo librerie a 64 bit.
         ndk {

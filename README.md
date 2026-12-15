@@ -5,3 +5,25 @@ Dark Hacker Android Application
 Editor di codice con assistente AI integrato che gira **in locale** sul telefono
 (llama.cpp + Qwen2.5-Coder 0.5B Q4_K_M, circa 490 MB). Il modello si scarica una volta
 dall'app, poi tutto funziona offline. Richiede Android 8.0+ a 64 bit (arm64-v8a).
+
+### Editor
+- Colori nel codice per JavaScript, Python, HTML, CSS, JSON e Markdown.
+- Barra con i simboli difficili da scrivere sulla tastiera (parentesi, virgolette, tab...).
+- Salvataggio automatico dei file nella memoria privata dell'app.
+
+### Cosa si può eseguire
+| File | Cosa succede |
+|------|--------------|
+| `.js` | Esecuzione in un WebView senza rete, con output di `console.log` e timeout di 10 s |
+| `.py` | Esecuzione con Pyodide (Python in WebAssembly). Al primo avvio scarica circa 10 MB, serve internet |
+| `.html` | Anteprima con JavaScript, console visibile e modalità a schermo intero |
+| `.md` | Anteprima del Markdown |
+| `.json` | Controllo e formattazione |
+
+Dalle impostazioni si può bloccare la rete dell'anteprima HTML e nascondere la console.
+
+## Altre schermate
+- **Home**: stato reale della rete, dell'assistente AI e numero di file.
+- **Search**: cerca nei nomi e nel contenuto dei file, un tocco apre il file nell'editor.
+- **Alerts**: notifiche generate dagli eventi dell'app (modello scaricato, errori di esecuzione).
+- **Settings**: opzioni dell'anteprima HTML (salvate sul telefono) e gestione del modello AI.

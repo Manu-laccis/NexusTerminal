@@ -10,6 +10,9 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
 
 data class RunResult(val ok: Boolean, val output: String, val ms: Long)
 
@@ -202,5 +205,156 @@ var __off = __LINEOFF__;
 })();
 </script></head><body>
 """
+    }
+}
+
+private const val PY_TIMEOUT_MS = 90_000L
+private const val PYODIDE_URL = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"
+
+/**
+ * Esegue codice Python con Pyodide (Python compilato in WebAssembly) in un WebView nascosto.
+ * Al primo avvio scarica Pyodide da internet (circa 10 MB); le volte dopo la cache di
+ * WebView può evitare il download. Il codice non ha accesso ai file del telefono.
+ * Va avviato dal thread principale.
+ */
+class PyRun(
+    private val context: Context,
+    private val code: String,
+    private val onDone: (RunResult) -> Unit
+) {
+    private val main = Handler(Looper.getMainLooper())
+    private val out = StringBuilder()
+    private val startTime = System.currentTimeMillis()
+
+    @Volatile
+    private var failed = false
+    private var finished = false
+    private var web: WebView? = null
+
+    private val timeoutTask = Runnable {
+        append("✖ Interrotto: superato il tempo massimo (${PY_TIMEOUT_MS / 1000} s)")
+        failed = true
+        finish()
+    }
+
+    private fun append(line: String) {
+        synchronized(out) {
+            if (out.length < MAX_OUTPUT) out.append(line).append('\n')
+        }
+    }
+
+    private inner class Bridge {
+        @JavascriptInterface
+        fun log(level: String, message: String) {
+            val prefix = when (level) {
+                "error", "fatal" -> "✖ "
+                else -> ""
+            }
+            if (level == "fatal") failed = true
+            append(prefix + message)
+        }
+
+        @JavascriptInterface
+        fun code(): String = this@PyRun.code
+
+        @JavascriptInterface
+        fun done() {
+            main.post { finish() }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun start() {
+        val view = WebView(context)
+        web = view
+
+        view.settings.apply {
+            javaScriptEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+        }
+        view.addJavascriptInterface(Bridge(), "Nexus")
+
+        view.webViewClient = object : WebViewClient() {
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?
+            ): Boolean {
+                append("✖ Il motore Python si è fermato (poca memoria?)")
+                failed = true
+                finish()
+                return true
+            }
+        }
+
+        view.loadDataWithBaseURL(
+            "https://nexus.local/",
+            PAGE,
+            "text/html",
+            "utf-8",
+            null
+        )
+        main.postDelayed(timeoutTask, PY_TIMEOUT_MS)
+    }
+
+    private fun finish() {
+        if (finished) return
+        finished = true
+        main.removeCallbacks(timeoutTask)
+        web?.apply {
+            stopLoading()
+            destroy()
+        }
+        web = null
+        val text = synchronized(out) { out.toString().trimEnd() }
+        onDone(RunResult(!failed, text, System.currentTimeMillis() - startTime))
+    }
+
+    private companion object {
+        // Nota: è una stringa Kotlin, l'unico simbolo dollaro è quello dell'indirizzo di Pyodide.
+        val PAGE = """<!doctype html>
+<html><head><meta charset="utf-8">
+<script src="$PYODIDE_URL"></script>
+</head><body><script>
+(async function () {
+  if (typeof loadPyodide === 'undefined') {
+    Nexus.log('fatal', 'Impossibile caricare Python: al primo avvio serve la connessione internet.');
+    Nexus.done();
+    return;
+  }
+  try {
+    var py = await loadPyodide();
+    py.setStdout({ batched: function (s) { Nexus.log('log', s); } });
+    py.setStderr({ batched: function (s) { Nexus.log('error', s); } });
+    await py.runPythonAsync(Nexus.code());
+  } catch (e) {
+    Nexus.log('fatal', String((e && e.message) || e));
+  }
+  Nexus.done();
+})();
+</script></body></html>
+"""
+    }
+}
+
+/** Controlla e formatta un testo JSON. */
+object JsonTools {
+    fun format(text: String): RunResult {
+        val start = System.currentTimeMillis()
+        return try {
+            val tokener = JSONTokener(text)
+            val value = tokener.nextValue()
+            if (tokener.nextClean() != '\u0000') {
+                throw IllegalArgumentException("testo in più dopo il valore JSON")
+            }
+            val pretty = when (value) {
+                is JSONObject -> value.toString(2)
+                is JSONArray -> value.toString(2)
+                else -> value.toString()
+            }
+            RunResult(true, "JSON valido\n\n$pretty", System.currentTimeMillis() - start)
+        } catch (e: Exception) {
+            RunResult(false, "JSON non valido: ${e.message}", System.currentTimeMillis() - start)
+        }
     }
 }
