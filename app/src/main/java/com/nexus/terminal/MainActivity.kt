@@ -20,15 +20,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 
-private val Background = Color(0xFF080808)
-private val Panel = Color(0xFF151515)
-private val Red = Color(0xFFFF3030)
-private val White = Color(0xFFEAEAEA)
-private val Grey = Color(0xFF888888)
+internal val Background = Color(0xFF080808)
+internal val Panel = Color(0xFF151515)
+internal val Red = Color(0xFFFF3030)
+internal val White = Color(0xFFEAEAEA)
+internal val Grey = Color(0xFF888888)
 
 private enum class Page(val label: String) {
     HOME("Home"),
+    CODE("Code"),
     SEARCH("Search"),
     ALERTS("Alerts"),
     SETTINGS("Settings")
@@ -56,6 +58,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun NexusApp() {
     var page by remember { mutableStateOf(Page.HOME) }
+    val aiViewModel: AiViewModel = viewModel()
 
     var notices by remember {
         mutableStateOf(
@@ -75,6 +78,7 @@ private fun NexusApp() {
                     Page.entries.forEach { item ->
                         val icon = when (item) {
                             Page.HOME -> Icons.Default.Home
+                            Page.CODE -> Icons.Default.Build
                             Page.SEARCH -> Icons.Default.Search
                             Page.ALERTS -> Icons.Default.Notifications
                             Page.SETTINGS -> Icons.Default.Settings
@@ -114,6 +118,8 @@ private fun NexusApp() {
                     Page.HOME -> Dashboard(
                         onNavigate = { page = it }
                     )
+
+                    Page.CODE -> CodeRoomPage(aiViewModel)
 
                     Page.SEARCH -> SearchPage()
 
@@ -191,7 +197,7 @@ private fun Dashboard(onNavigate: (Page) -> Unit) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatCard("STATUS", "ONLINE", Modifier.weight(1f))
-                StatCard("VERSION", "1.0", Modifier.weight(1f))
+                StatCard("VERSION", "1.1", Modifier.weight(1f))
             }
         }
 
@@ -201,6 +207,14 @@ private fun Dashboard(onNavigate: (Page) -> Unit) {
                 color = Red,
                 fontWeight = FontWeight.Bold
             )
+        }
+
+        item {
+            QuickCard(
+                "Code Room",
+                "Editor di codice con assistente AI offline",
+                Icons.Default.Build
+            ) { onNavigate(Page.CODE) }
         }
 
         item {
@@ -413,7 +427,7 @@ private fun SettingsPage() {
         Spacer(Modifier.height(24.dp))
 
         Text("NEXUS TERMINAL", color = White)
-        Text("Versione 1.0.0", color = Grey, fontSize = 12.sp)
+        Text("Versione 1.1.0", color = Grey, fontSize = 12.sp)
         Text(
             "Le preferenze sono temporanee in questa versione.",
             color = Grey,
