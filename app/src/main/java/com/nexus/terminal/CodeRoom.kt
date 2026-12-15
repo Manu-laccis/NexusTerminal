@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -55,6 +56,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import android.annotation.SuppressLint
+import android.webkit.WebView
+import kotlinx.coroutines.delay
+
+private sealed interface RunUi {
+    data object Running : RunUi
+    data class Done(val ok: Boolean, val text: String, val ms: Long) : RunUi
+    data class Preview(val html: String) : RunUi
+}
 
 private val EditorBg = Color(0xFF0D0D0D)
 private val UserBubble = Color(0xFF2A1212)
@@ -73,6 +84,10 @@ fun CodeRoomPage(vm: AiViewModel) {
     var tab by remember { mutableIntStateOf(0) }
     var showNew by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
+    var runUi by remember { mutableStateOf<RunUi?>(null) }
+
+    val aiState by vm.modelState.collectAsState()
+    val aiBusy by vm.busy.collectAsState()
 
     fun save() {
         if (dirty) {
@@ -86,10 +101,50 @@ fun CodeRoomPage(vm: AiViewModel) {
         current = name
         text = CodeStore.read(context, name)
         dirty = false
+        runUi = null
+    }
+
+    fun runCode() {
+        save()
+        val ext = current.substringAfterLast('.', "").lowercase()
+        when (ext) {
+            "js", "mjs" -> {
+                runUi = RunUi.Running
+                JsRun(context, text) { r ->
+                    runUi = RunUi.Done(r.ok, r.output, r.ms)
+                }.start()
+            }
+
+            "html", "htm" -> runUi = RunUi.Preview(text)
+
+            else -> runUi = RunUi.Done(
+                false,
+                "I file .$ext non si possono ancora eseguire.\nSupportati: .js e .html",
+                0
+            )
+        }
+    }
+
+    fun askAiToFix(error: String) {
+        val ctx = "File: $current\n```\n${text.take(MAX_CODE_CHARS)}\n```"
+        vm.send(
+            "Questo codice dà un errore. Spiegalo e scrivi la versione corretta.\n\nErrore:\n" +
+                error.take(500),
+            ctx
+        )
+        tab = 1
     }
 
     DisposableEffect(Unit) {
         onDispose { save() }
+    }
+
+    // Salvataggio automatico: parte 0,7 secondi dopo l'ultima modifica.
+    LaunchedEffect(text, current) {
+        if (dirty) {
+            delay(700)
+            save()
+        }
     }
 
     Column(
@@ -155,13 +210,21 @@ fun CodeRoomPage(vm: AiViewModel) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        if (dirty) "● modificato" else "salvato",
-                        color = if (dirty) Red else Grey,
+                        if (dirty) "salvataggio..." else "salvato",
+                        color = if (dirty) Grey else Green,
                         fontSize = 11.sp
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = { save() }) {
-                            Text("SALVA", color = White, fontSize = 12.sp)
+                        TextButton(
+                            onClick = { runCode() },
+                            enabled = runUi != RunUi.Running
+                        ) {
+                            Text(
+                                "▶ ESEGUI",
+                                color = if (runUi != RunUi.Running) Green else Grey,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                         TextButton(
                             onClick = { showDelete = true },
@@ -207,6 +270,15 @@ fun CodeRoomPage(vm: AiViewModel) {
                             .defaultMinSize(minHeight = 300.dp)
                     )
                 }
+
+                runUi?.let { ui ->
+                    RunPanel(
+                        ui = ui,
+                        canAskAi = aiState == ModelState.Loaded && !aiBusy,
+                        onAskAi = { error -> askAiToFix(error) },
+                        onClose = { runUi = null }
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
             }
         } else {
@@ -235,6 +307,7 @@ fun CodeRoomPage(vm: AiViewModel) {
                     current = name
                     text = ""
                     dirty = false
+                    runUi = null
                     showNew = false
                 }
             }
@@ -254,6 +327,7 @@ fun CodeRoomPage(vm: AiViewModel) {
                     current = files.first()
                     text = CodeStore.read(context, current)
                     dirty = false
+                    runUi = null
                     showDelete = false
                 }) { Text("ELIMINA", color = Red) }
             },
@@ -263,6 +337,112 @@ fun CodeRoomPage(vm: AiViewModel) {
                 }
             }
         )
+    }
+}
+
+/** Pannello sotto l'editor: mostra il risultato dell'esecuzione o l'anteprima HTML. */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun RunPanel(
+    ui: RunUi,
+    canAskAi: Boolean,
+    onAskAi: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .background(Panel, RoundedCornerShape(10.dp))
+            .padding(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val title = when (ui) {
+                RunUi.Running -> "IN ESECUZIONE..."
+                is RunUi.Done ->
+                    if (ui.ok) "✓ RISULTATO · ${ui.ms} ms" else "✖ ERRORE · ${ui.ms} ms"
+                is RunUi.Preview -> "ANTEPRIMA HTML"
+            }
+            val titleColor = when (ui) {
+                is RunUi.Done -> if (ui.ok) Green else Red
+                else -> Grey
+            }
+            Text(title, color = titleColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "CHIUDI",
+                color = Grey,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clickable { onClose() }
+                    .padding(4.dp)
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+
+        when (ui) {
+            RunUi.Running -> CircularProgressIndicator(
+                color = Red,
+                strokeWidth = 2.dp,
+                modifier = Modifier.width(20.dp).height(20.dp)
+            )
+
+            is RunUi.Done -> {
+                Text(
+                    ui.text.ifBlank { "(nessun output)" },
+                    color = if (ui.ok) White else Color(0xFFFF8A8A),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState())
+                )
+                if (!ui.ok && canAskAi) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "CHIEDI ALL'AI DI CORREGGERE",
+                        color = Red,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clickable { onAskAi(ui.text) }
+                            .padding(vertical = 4.dp)
+                    )
+                }
+            }
+
+            is RunUi.Preview -> AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        setBackgroundColor(android.graphics.Color.WHITE)
+                    }
+                },
+                update = { web ->
+                    // Ricarica solo se l'HTML è cambiato, non a ogni ricomposizione.
+                    if (web.tag != ui.html) {
+                        web.tag = ui.html
+                        web.loadDataWithBaseURL(
+                            "https://nexus.local/",
+                            ui.html,
+                            "text/html",
+                            "utf-8",
+                            null
+                        )
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(260.dp)
+            )
+        }
     }
 }
 
