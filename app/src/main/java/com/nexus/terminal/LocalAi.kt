@@ -76,15 +76,26 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
 
     private val helperScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
-    private val helper by lazy {
+    // Il motore locale si crea solo quando serve davvero: in modalità online resta spento.
+    private val helperLazy = lazy {
         LlamaHelper(
             contentResolver = app.contentResolver,
             scope = helperScope,
             sharedFlow = events
         )
     }
+    private val helper: LlamaHelper get() = helperLazy.value
+
+    private val appContext = app.applicationContext
+
+    private val _mode = MutableStateFlow(Prefs.aiMode(app.applicationContext))
+    val mode: StateFlow<AiMode> = _mode.asStateFlow()
+
+    private val _cloudReady = MutableStateFlow(Prefs.cloudConfig(app.applicationContext) != null)
+    val cloudReady: StateFlow<Boolean> = _cloudReady.asStateFlow()
 
     private var downloadJob: Job? = null
+    private var cloudJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -106,8 +117,11 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             events.collect { event ->
                 when (event) {
-                    is LlamaHelper.LLMEvent.Loaded ->
+                    is LlamaHelper.LLMEvent.Loaded -> {
                         _modelState.value = ModelState.Loaded
+                        // Se nel frattempo si è passati online, il modello libera subito la memoria.
+                        if (_mode.value == AiMode.ONLINE) unloadLocal()
+                    }
 
                     is LlamaHelper.LLMEvent.Ongoing ->
                         appendToLast(event.word)
@@ -227,7 +241,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteModel() {
         stop()
-        helper.release()
+        if (helperLazy.isInitialized()) helper.release()
         modelFile.delete()
         partFile.delete()
         _modelState.value = ModelState.Missing
@@ -256,9 +270,14 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------------------------------------------------------- chat
 
     fun send(text: String, codeContext: String?) {
-        if (_busy.value || _modelState.value != ModelState.Loaded) return
+        if (_busy.value) return
         val clean = text.trim()
         if (clean.isEmpty()) return
+        if (_mode.value == AiMode.ONLINE) {
+            sendOnline(clean, codeContext)
+            return
+        }
+        if (_modelState.value != ModelState.Loaded) return
 
         val history = _messages.value + ChatMsg(true, clean, codeContext)
         _messages.value = history + ChatMsg(false, "")
@@ -273,13 +292,107 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stop() {
+        cloudJob?.cancel()
+        cloudJob = null
         if (_busy.value) {
-            try {
-                helper.stopPrediction()
-            } catch (_: Exception) {
+            if (_mode.value == AiMode.LOCAL && helperLazy.isInitialized()) {
+                try {
+                    helper.stopPrediction()
+                } catch (_: Exception) {
+                }
             }
             _busy.value = false
         }
+    }
+
+    // ---------------------------------------------------------------- modalità online
+
+    /** Da chiamare dopo aver salvato le impostazioni del servizio online. */
+    fun refreshCloud() {
+        _cloudReady.value = Prefs.cloudConfig(appContext) != null
+    }
+
+    fun setMode(newMode: AiMode) {
+        if (newMode == _mode.value) return
+        stop()
+        _mode.value = newMode
+        Prefs.setAiMode(appContext, newMode)
+        if (newMode == AiMode.ONLINE) unloadLocal()
+    }
+
+    /** Toglie il modello dalla memoria del telefono, senza cancellare il file. */
+    private fun unloadLocal() {
+        if (_modelState.value != ModelState.Loaded) return
+        if (helperLazy.isInitialized()) {
+            try {
+                helper.release()
+            } catch (_: Exception) {
+            }
+        }
+        _modelState.value = if (isModelValid()) ModelState.Ready else ModelState.Missing
+    }
+
+    private fun sendOnline(clean: String, codeContext: String?) {
+        val config = Prefs.cloudConfig(appContext)
+        if (config == null) {
+            NoticeCenter.post("Assistente AI", "Completa le impostazioni del servizio online.")
+            return
+        }
+
+        val history = _messages.value + ChatMsg(true, clean, codeContext)
+        _messages.value = history + ChatMsg(false, "")
+        _busy.value = true
+
+        cloudJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                CloudAi.stream(config, buildOnlineMessages(history), { isActive }) { piece ->
+                    appendToLast(piece)
+                }
+            } catch (e: Exception) {
+                if (isActive) {
+                    val reason = when (e) {
+                        is CloudException -> e.message ?: "errore del servizio"
+                        is java.io.IOException ->
+                            "connessione non riuscita, controlla internet (${e.message ?: "rete"})"
+                        else -> e.message ?: "errore"
+                    }
+                    showCloudError(reason)
+                }
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    private fun showCloudError(reason: String) {
+        val last = _messages.value.lastOrNull() ?: return
+        if (last.fromUser) return
+        replaceLast(
+            if (last.text.isBlank()) "Errore: $reason" else last.text + "\n\n⚠ " + reason
+        )
+    }
+
+    private fun buildOnlineMessages(history: List<ChatMsg>): List<Pair<String, String>> {
+        val picked = ArrayDeque<Pair<String, String>>()
+        var budget = ONLINE_HISTORY_CHARS
+
+        for (index in history.indices.reversed()) {
+            val msg = history[index]
+            val isLast = index == history.lastIndex
+            val body = if (isLast && msg.fromUser && msg.context != null) {
+                msg.text + "\n\n" + msg.context
+            } else {
+                msg.text
+            }
+            if (!isLast) {
+                if (body.isBlank()) continue
+                if (budget - body.length < 0) break
+                budget -= body.length
+            }
+            picked.addFirst((if (msg.fromUser) "user" else "assistant") to body)
+        }
+
+        return listOf("system" to ONLINE_PROMPT) + picked
     }
 
     fun clearChat() {
@@ -333,16 +446,23 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         super.onCleared()
         downloadJob?.cancel()
-        try {
-            helper.abort()
-            helper.release()
-        } catch (_: Exception) {
+        if (helperLazy.isInitialized()) {
+            try {
+                helper.abort()
+                helper.release()
+            } catch (_: Exception) {
+            }
         }
         helperScope.cancel()
     }
 
     private companion object {
         const val MAX_HISTORY_CHARS = 3000
+        const val ONLINE_HISTORY_CHARS = 16000
+        const val ONLINE_PROMPT =
+            "Sei Nexus, un assistente di programmazione dentro un'app Android. " +
+                "Rispondi in italiano, in modo breve e preciso. " +
+                "Scrivi il codice dentro blocchi ``` con il nome del linguaggio."
         const val SYSTEM_PROMPT =
             "Sei Nexus, un assistente di programmazione che funziona offline sul telefono. " +
                 "Rispondi in italiano, in modo breve e preciso. " +

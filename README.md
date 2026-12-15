@@ -2,9 +2,17 @@
 Dark Hacker Android Application
 
 ## Code Room
-Editor di codice con assistente AI integrato che gira **in locale** sul telefono
-(llama.cpp + Qwen2.5-Coder 0.5B Q4_K_M, circa 490 MB). Il modello si scarica una volta
-dall'app, poi tutto funziona offline. Richiede Android 8.0+ a 64 bit (arm64-v8a).
+Editor di codice con assistente AI integrato. L'assistente ha due modalità, selezionabili
+con un tocco (Code Room → Assistente, oppure Settings):
+
+- **Online**: usa un servizio con API compatibile OpenAI (Groq, Gemini, OpenRouter, OpenAI e simili)
+  con la tua chiave API. Risposte più veloci e nessun carico sul telefono. Si configura dall'app:
+  indirizzo, chiave e modello (con elenco dei modelli del servizio).
+- **Locale**: llama.cpp + Qwen2.5-Coder 0.5B Q4_K_M, circa 490 MB. Il modello si scarica una volta
+  dall'app, poi funziona offline. Si carica in memoria solo in questa modalità: passando a Online
+  viene scaricato dalla RAM.
+
+Richiede Android 8.0+ a 64 bit (arm64-v8a). La chiave API resta salvata solo sul telefono.
 
 ### Editor
 - Colori nel codice per JavaScript, Python, HTML, CSS, JSON e Markdown.

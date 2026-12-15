@@ -24,4 +24,39 @@ object Prefs {
     fun setShowConsole(context: Context, value: Boolean) {
         sp(context).edit().putBoolean(CONSOLE, value).apply()
     }
+
+    // ---------------------------------------------------------------- assistente AI
+
+    private const val AI_MODE = "ai_mode"
+    private const val CLOUD_URL = "cloud_url"
+    private const val CLOUD_KEY = "cloud_key"
+    private const val CLOUD_MODEL = "cloud_model"
+
+    /** Modalità dell'assistente: sul telefono (offline) o tramite un servizio online. */
+    fun aiMode(context: Context): AiMode =
+        if (sp(context).getString(AI_MODE, "LOCAL") == "ONLINE") AiMode.ONLINE else AiMode.LOCAL
+
+    fun setAiMode(context: Context, mode: AiMode) {
+        sp(context).edit().putString(AI_MODE, mode.name).apply()
+    }
+
+    fun cloudUrl(context: Context): String = sp(context).getString(CLOUD_URL, "") ?: ""
+    fun cloudKey(context: Context): String = sp(context).getString(CLOUD_KEY, "") ?: ""
+    fun cloudModel(context: Context): String = sp(context).getString(CLOUD_MODEL, "") ?: ""
+
+    fun saveCloud(context: Context, url: String, key: String, model: String) {
+        sp(context).edit()
+            .putString(CLOUD_URL, url.trim())
+            .putString(CLOUD_KEY, key.trim())
+            .putString(CLOUD_MODEL, model.trim())
+            .apply()
+    }
+
+    /** Le impostazioni del servizio online, oppure null se manca qualcosa. */
+    fun cloudConfig(context: Context): CloudConfig? {
+        val config = CloudConfig(cloudUrl(context), cloudKey(context), cloudModel(context))
+        return if (config.isComplete()) config else null
+    }
 }
+
+enum class AiMode { LOCAL, ONLINE }

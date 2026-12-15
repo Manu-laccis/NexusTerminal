@@ -104,6 +104,13 @@ private fun appVersion(context: Context): String = try {
     "?"
 }
 
+private fun aiLabel(mode: AiMode, cloudReady: Boolean, state: ModelState): String =
+    if (mode == AiMode.ONLINE) {
+        if (cloudReady) "ONLINE" else "DA CONFIGURARE"
+    } else {
+        "LOCALE · " + modelLabel(state)
+    }
+
 private fun modelLabel(state: ModelState): String = when (state) {
     ModelState.Missing -> "NON SCARICATO"
     is ModelState.Downloading -> "DOWNLOAD..."
@@ -123,6 +130,8 @@ private fun NexusApp() {
 
     val notices by NoticeCenter.items.collectAsState()
     val aiState by aiViewModel.modelState.collectAsState()
+    val aiMode by aiViewModel.mode.collectAsState()
+    val cloudReady by aiViewModel.cloudReady.collectAsState()
     val online = rememberOnline()
     val unread = notices.count { !it.read }
 
@@ -176,7 +185,7 @@ private fun NexusApp() {
                 when (page) {
                     Page.HOME -> Dashboard(
                         online = online,
-                        aiState = aiState,
+                        aiLabel = aiLabel(aiMode, cloudReady, aiState),
                         unread = unread,
                         onNavigate = { page = it }
                     )
@@ -243,7 +252,7 @@ private fun Header(online: Boolean) {
 @Composable
 private fun Dashboard(
     online: Boolean,
-    aiState: ModelState,
+    aiLabel: String,
     unread: Int,
     onNavigate: (Page) -> Unit
 ) {
@@ -279,7 +288,7 @@ private fun Dashboard(
 
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard("ASSISTENTE AI", modelLabel(aiState), Modifier.weight(1f))
+                StatCard("ASSISTENTE AI", aiLabel, Modifier.weight(1f))
                 StatCard("FILE DI CODICE", fileCount.toString(), Modifier.weight(1f))
             }
         }
@@ -319,7 +328,7 @@ private fun Dashboard(
         item {
             QuickCard(
                 "Impostazioni",
-                "Anteprima HTML e assistente AI",
+                "Assistente AI e anteprima HTML",
                 Icons.Default.Settings
             ) { onNavigate(Page.SETTINGS) }
         }
@@ -607,6 +616,9 @@ private fun AlertsPage(
 @Composable
 private fun SettingsPage(vm: AiViewModel, aiState: ModelState) {
     val context = LocalContext.current
+    val aiMode by vm.mode.collectAsState()
+    val cloudReady by vm.cloudReady.collectAsState()
+    var showConfig by remember { mutableStateOf(false) }
     var blockNet by remember { mutableStateOf(Prefs.blockNet(context)) }
     var showConsole by remember { mutableStateOf(Prefs.showConsole(context)) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -624,6 +636,43 @@ private fun SettingsPage(vm: AiViewModel, aiState: ModelState) {
         Text("SETTINGS", color = Red, fontSize = 21.sp)
         Spacer(Modifier.height(18.dp))
 
+        Text("ASSISTENTE AI", color = Grey, fontSize = 11.sp)
+        Spacer(Modifier.height(8.dp))
+        AiModeChips(aiMode) { vm.setMode(it) }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            if (cloudReady) "Servizio online: ${Prefs.cloudModel(context)}" else "Servizio online: non configurato",
+            color = White,
+            fontSize = 13.sp
+        )
+        Text(
+            if (cloudReady) "MODIFICA SERVIZIO ONLINE" else "CONFIGURA SERVIZIO ONLINE",
+            color = Red,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .clickable { showConfig = true }
+                .padding(vertical = 10.dp)
+        )
+        Text(
+            "Modello locale: ${ModelSpec.NAME} · ${modelLabel(aiState)}",
+            color = Grey,
+            fontSize = 12.sp
+        )
+        if (canDeleteModel) {
+            Text(
+                "ELIMINA MODELLO LOCALE (libera ${ModelSpec.SIZE_LABEL})",
+                color = Red,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clickable { confirmDelete = true }
+                    .padding(vertical = 10.dp)
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+
         Text("ANTEPRIMA HTML", color = Grey, fontSize = 11.sp)
         SettingRow("Blocca la rete nell'anteprima", blockNet) {
             blockNet = it
@@ -634,23 +683,6 @@ private fun SettingsPage(vm: AiViewModel, aiState: ModelState) {
             Prefs.setShowConsole(context, it)
         }
 
-        Spacer(Modifier.height(20.dp))
-
-        Text("ASSISTENTE AI", color = Grey, fontSize = 11.sp)
-        Spacer(Modifier.height(8.dp))
-        Text("${ModelSpec.NAME} · ${modelLabel(aiState)}", color = White)
-        if (canDeleteModel) {
-            Text(
-                "ELIMINA MODELLO (libera ${ModelSpec.SIZE_LABEL})",
-                color = Red,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .clickable { confirmDelete = true }
-                    .padding(vertical = 10.dp)
-            )
-        }
-
         Spacer(Modifier.height(24.dp))
 
         Text("NEXUS TERMINAL", color = White)
@@ -659,6 +691,17 @@ private fun SettingsPage(vm: AiViewModel, aiState: ModelState) {
             "Le impostazioni sono salvate sul telefono.",
             color = Grey,
             fontSize = 11.sp
+        )
+    }
+
+    if (showConfig) {
+        AiConfigDialog(
+            onDismiss = { showConfig = false },
+            onSaved = {
+                vm.refreshCloud()
+                vm.setMode(AiMode.ONLINE)
+                showConfig = false
+            }
         )
     }
 

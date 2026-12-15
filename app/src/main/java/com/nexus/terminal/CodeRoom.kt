@@ -79,6 +79,7 @@ private val UserBubble = Color(0xFF2A1212)
 private val Green = Color(0xFF55DD88)
 
 private const val MAX_CODE_CHARS = 2500
+private const val ONLINE_CODE_CHARS = 12000
 
 @Composable
 fun CodeRoomPage(
@@ -100,7 +101,10 @@ fun CodeRoomPage(
     val previewLog = remember { mutableStateListOf<String>() }
 
     val aiState by vm.modelState.collectAsState()
+    val aiMode by vm.mode.collectAsState()
+    val cloudReady by vm.cloudReady.collectAsState()
     val aiBusy by vm.busy.collectAsState()
+    val aiUsable = if (aiMode == AiMode.ONLINE) cloudReady else aiState == ModelState.Loaded
 
     fun save() {
         if (dirty) {
@@ -179,7 +183,8 @@ fun CodeRoomPage(
     }
 
     fun askAiToFix(error: String) {
-        val ctx = "File: $current\n```\n${field.text.take(MAX_CODE_CHARS)}\n```"
+        val limit = if (aiMode == AiMode.ONLINE) ONLINE_CODE_CHARS else MAX_CODE_CHARS
+        val ctx = "File: $current\n```\n${field.text.take(limit)}\n```"
         vm.send(
             "Questo codice dà un errore. Spiegalo e scrivi la versione corretta.\n\nErrore:\n" +
                 error.take(500),
@@ -346,7 +351,7 @@ fun CodeRoomPage(
                         ui = ui,
                         hint = runHint,
                         previewLog = previewLog,
-                        canAskAi = aiState == ModelState.Loaded && !aiBusy,
+                        canAskAi = aiUsable && !aiBusy,
                         onAskAi = { error -> askAiToFix(error) },
                         onClose = { runUi = null }
                     )
@@ -769,19 +774,26 @@ private fun AssistantTab(
     onUseCode: (String) -> Unit
 ) {
     val state by vm.modelState.collectAsState()
+    val mode by vm.mode.collectAsState()
+    val cloudReady by vm.cloudReady.collectAsState()
     val messages by vm.messages.collectAsState()
     val busy by vm.busy.collectAsState()
 
     var input by remember { mutableStateOf("") }
     var withCode by remember { mutableStateOf(true) }
+    var showConfig by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state) {
-        if (state == ModelState.Ready) vm.loadModel()
+    // Il modello locale si carica in memoria solo in modalità locale.
+    LaunchedEffect(state, mode) {
+        if (mode == AiMode.LOCAL && state == ModelState.Ready) vm.loadModel()
     }
+
+    val usable = if (mode == AiMode.ONLINE) cloudReady else state == ModelState.Loaded
 
     fun codeContext(): String? =
         if (withCode && code.isNotBlank()) {
-            "File: $fileName\n```\n${code.take(MAX_CODE_CHARS)}\n```"
+            val limit = if (mode == AiMode.ONLINE) ONLINE_CODE_CHARS else MAX_CODE_CHARS
+            "File: $fileName\n```\n${code.take(limit)}\n```"
         } else {
             null
         }
@@ -790,10 +802,18 @@ private fun AssistantTab(
         vm.send(question, codeContext())
     }
 
-    val ready = state == ModelState.Loaded && !busy
+    val ready = usable && !busy
 
     Column(modifier = Modifier.fillMaxSize()) {
-        ModelCard(vm, state)
+        Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            AiModeChips(mode) { vm.setMode(it) }
+        }
+
+        if (mode == AiMode.ONLINE) {
+            OnlineCard(cloudReady) { showConfig = true }
+        } else {
+            ModelCard(vm, state)
+        }
 
         val listState = rememberLazyListState()
         val lastLength = messages.lastOrNull()?.text?.length ?: 0
@@ -813,7 +833,8 @@ private fun AssistantTab(
                 item {
                     Text(
                         "Scrivi una domanda o usa uno dei pulsanti qui sotto. " +
-                            "L'assistente legge il file aperto nell'editor e risponde sul telefono, senza internet.",
+                            "L'assistente legge il file aperto nell'editor. " +
+                            "Online risponde più in fretta e non pesa sul telefono, in locale funziona anche senza internet.",
                         color = Grey,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(vertical = 12.dp)
@@ -875,7 +896,7 @@ private fun AssistantTab(
                 value = input,
                 onValueChange = { input = it },
                 maxLines = 4,
-                enabled = state == ModelState.Loaded,
+                enabled = usable,
                 textStyle = TextStyle(color = White, fontSize = 15.sp),
                 cursorBrush = SolidColor(Red),
                 modifier = Modifier
@@ -886,7 +907,7 @@ private fun AssistantTab(
                     Box {
                         if (input.isEmpty()) {
                             Text(
-                                if (state == ModelState.Loaded) "Chiedi qualcosa..." else "Assistente non attivo",
+                                if (usable) "Chiedi qualcosa..." else "Assistente non attivo",
                                 color = Grey
                             )
                         }
@@ -919,6 +940,17 @@ private fun AssistantTab(
             }
         }
     }
+
+    if (showConfig) {
+        AiConfigDialog(
+            onDismiss = { showConfig = false },
+            onSaved = {
+                vm.refreshCloud()
+                vm.setMode(AiMode.ONLINE)
+                showConfig = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -932,6 +964,53 @@ private fun QuickAction(label: String, enabled: Boolean, onClick: () -> Unit) {
             .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 14.dp, vertical = 8.dp)
     )
+}
+
+@Composable
+private fun OnlineCard(ready: Boolean, onConfigure: () -> Unit) {
+    if (ready) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("● Online · veloce, nessun carico sul telefono", color = Green, fontSize = 11.sp)
+            Text(
+                "IMPOSTAZIONI",
+                color = Grey,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable { onConfigure() }
+            )
+        }
+    } else {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(12.dp)
+                .background(Panel, RoundedCornerShape(12.dp))
+                .padding(14.dp)
+        ) {
+            Text("ASSISTENTE AI ONLINE", color = Red, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Collega un servizio AI con la tua chiave API: le risposte sono più veloci " +
+                    "e il telefono non deve eseguire il modello.",
+                color = White,
+                fontSize = 12.sp
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "CONFIGURA",
+                color = Red,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clickable { onConfigure() }
+                    .padding(vertical = 6.dp)
+            )
+        }
+    }
 }
 
 @Composable
