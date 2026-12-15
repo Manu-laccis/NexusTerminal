@@ -74,7 +74,7 @@ private fun NexusApp() {
                 NavigationBar(containerColor = Panel) {
                     Page.entries.forEach { item ->
                         val icon = when (item) {
-                            Page.HOME -> Icons.Default.Dashboard
+                            Page.HOME -> Icons.Default.Home
                             Page.SEARCH -> Icons.Default.Search
                             Page.ALERTS -> Icons.Default.Notifications
                             Page.SETTINGS -> Icons.Default.Settings
@@ -282,7 +282,7 @@ private fun QuickCard(
             Text(description, color = Grey, fontSize = 12.sp)
         }
         Spacer(Modifier.weight(1f))
-        Icon(Icons.Default.ChevronRight, null, tint = Grey)
+        Icon(Icons.Default.KeyboardArrowRight, null, tint = Grey)
     }
 }
 
