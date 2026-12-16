@@ -40,14 +40,14 @@ import java.net.URL
 /** Modello usato dall'assistente locale: il più leggero con una qualità decente sul codice. */
 object ModelSpec {
     const val NAME = "Qwen2.5-Coder 0.5B"
-    const val FILE = "qwen2.5-coder-0.5b-instruct-q4_0.gguf"
+    const val FILE = "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"
 
     /** Modello della versione precedente: se è già sul telefono si usa, senza riscaricare. */
-    const val LEGACY_FILE = "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"
+    const val LEGACY_FILE = "qwen2.5-coder-0.5b-instruct-q4_0.gguf"
     const val URL =
         "https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/$FILE"
-    const val SIZE_LABEL = "circa 430 MB"
-    const val SIZE_BYTES = 429_000_000L
+    const val SIZE_LABEL = "circa 490 MB"
+    const val SIZE_BYTES = 491_000_000L
 
     /** Connessioni in parallelo per il download: un solo flusso spesso non riempie la banda. */
     const val DOWNLOAD_PARTS = 4
@@ -352,15 +352,8 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
                 val engine = llama
                 val id = llamaId
                 if (engine == null || id == null) throw IllegalStateException("modello non caricato")
-                // Il codice sta in testa al prompt, prima della conversazione: finché il file non cambia,
-                // la libreria riusa quello che ha già elaborato e calcola solo la nuova domanda.
-                val code = history.lastOrNull { it.fromUser }?.context
-                val system = if (code != null) {
-                    Chat.SYSTEM + "\n\nL'utente sta lavorando su questo file, usalo come riferimento:\n" + code
-                } else {
-                    Chat.SYSTEM
-                }
-                val prompt = Chat.chatMl(system, Chat.toWire(history, attachContext = false), ModelSpec.HISTORY_CHARS)
+                // Il codice resta insieme alla domanda: il modello piccolo risponde meglio così.
+                val prompt = Chat.chatMl(Chat.SYSTEM, Chat.toWire(history), ModelSpec.HISTORY_CHARS)
                 val params = mapOf<String, Any>(
                     "prompt" to prompt,
                     "emit_partial_completion" to true,
