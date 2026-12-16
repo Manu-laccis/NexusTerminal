@@ -71,14 +71,18 @@ object Chat {
         else -> ""
     }
 
-    /** Trasforma la cronologia in messaggi per l'API: niente errori, ruoli alternati, inizia da utente. */
-    fun toWire(history: List<ChatMsg>): List<WireMsg> {
+    /**
+     * Trasforma la cronologia in messaggi per l'API: niente errori, ruoli alternati, inizia da utente.
+     * Con [attachContext] falso il codice non viene aggiunto all'ultima domanda: serve all'assistente
+     * locale, che lo mette in testa al prompt.
+     */
+    fun toWire(history: List<ChatMsg>, attachContext: Boolean = true): List<WireMsg> {
         val out = mutableListOf<WireMsg>()
         history.forEachIndexed { i, m ->
             if (m.isError) return@forEachIndexed
             val role = if (m.fromUser) "user" else "assistant"
             var body = m.text
-            if (i == history.lastIndex && m.fromUser && m.context != null) {
+            if (attachContext && i == history.lastIndex && m.fromUser && m.context != null) {
                 body += "\n\n" + m.context
             }
             if (body.isBlank()) return@forEachIndexed
