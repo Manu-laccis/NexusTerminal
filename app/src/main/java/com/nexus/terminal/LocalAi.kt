@@ -6,11 +6,18 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +30,10 @@ import kotlinx.coroutines.launch
 import org.nehuatl.llamacpp.LlamaAndroid
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLongArray
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -34,6 +45,9 @@ object ModelSpec {
         "https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/$FILE"
     const val SIZE_LABEL = "circa 490 MB"
     const val SIZE_BYTES = 491_000_000L
+
+    /** Connessioni in parallelo per il download: un solo flusso spesso non riempie la banda. */
+    const val DOWNLOAD_PARTS = 4
 
     /** Sotto questa soglia il file è sicuramente incompleto. */
     const val MIN_VALID_BYTES = 400_000_000L
@@ -69,6 +83,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
     private val modelDir = File(app.filesDir, "models").apply { mkdirs() }
     private val modelFile = File(modelDir, ModelSpec.FILE)
     private val partFile = File(modelDir, ModelSpec.FILE + ".part")
+    private val progressFile = File(modelDir, ModelSpec.FILE + ".progress")
 
     private val _provider = MutableStateFlow(Provider.LOCAL)
     val provider: StateFlow<Provider> = _provider.asStateFlow()
@@ -154,13 +169,14 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
         if (downloadJob?.isActive == true) return
         downloadJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                val missing = ModelSpec.SIZE_BYTES - (if (partFile.exists()) partFile.length() else 0L)
+                val missing = ModelSpec.SIZE_BYTES - bytesAlreadyDownloaded()
                 if (modelDir.usableSpace < missing + 50_000_000L) {
                     throw IllegalStateException(
                         "spazio insufficiente: servono circa ${missing / 1_000_000 + 50} MB liberi"
                     )
                 }
-                downloadBlocking { isActive }
+                // Prima su più connessioni; se il server non lo permette, come prima su una sola.
+                if (!downloadParallel()) downloadBlocking { isActive }
                 _modelState.value = ModelState.Ready
                 loadModel()
             } catch (e: Exception) {
@@ -181,6 +197,167 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
     fun cancelDownload() {
         downloadJob?.cancel()
         _modelState.value = ModelState.Missing
+    }
+
+    /** Byte già scaricati: dall'avanzamento salvato, oppure dal file parziale della vecchia versione. */
+    private fun bytesAlreadyDownloaded(): Long {
+        if (progressFile.exists()) {
+            val saved = progressFile.readText().split(",").sumOf { it.trim().toLongOrNull() ?: 0L }
+            if (saved > 0) return saved
+        }
+        return if (partFile.exists()) minOf(partFile.length(), ModelSpec.SIZE_BYTES) else 0L
+    }
+
+    private fun openDownload(rangeFrom: Long, rangeTo: Long?): HttpURLConnection =
+        (URL(ModelSpec.URL).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20_000
+            readTimeout = 30_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "NexusTerminal/1.3 (Android)")
+            setRequestProperty("Accept-Encoding", "identity")
+            setRequestProperty("Range", "bytes=$rangeFrom-" + (rangeTo?.toString() ?: ""))
+        }
+
+    /**
+     * Scarica il modello su più connessioni, ognuna su una fetta del file. Riprende da dove si
+     * era fermato. Restituisce false se il server non supporta i download a fette.
+     */
+    private suspend fun downloadParallel(): Boolean {
+        val total: Long
+        val probe = openDownload(0, 0)
+        try {
+            if (probe.responseCode != 206) return false
+            total = DownloadPlan.parseTotal(probe.getHeaderField("Content-Range")) ?: return false
+        } finally {
+            probe.disconnect()
+        }
+        if (total < ModelSpec.MIN_VALID_BYTES) return false
+
+        val segments = DownloadPlan.split(total, ModelSpec.DOWNLOAD_PARTS)
+        val saved = if (partFile.exists() && partFile.length() == total && progressFile.exists()) {
+            try {
+                DownloadPlan.decode(progressFile.readText(), segments)
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+        val start = saved ?: DownloadPlan.seedFromPrefix(
+            segments,
+            if (partFile.exists() && !progressFile.exists()) partFile.length() else 0L
+        )
+
+        val remaining = total - start.sum()
+        if (modelDir.usableSpace < remaining + 50_000_000L) {
+            throw IllegalStateException(
+                "spazio insufficiente: servono circa ${remaining / 1_000_000 + 50} MB liberi"
+            )
+        }
+        RandomAccessFile(partFile, "rw").use { it.setLength(total) }
+
+        val done = AtomicLongArray(start)
+        fun sum(): Long = (0 until done.length()).sumOf { done.get(it) }
+        fun persist() {
+            try {
+                progressFile.writeText(
+                    DownloadPlan.encode(LongArray(done.length()) { done.get(it) })
+                )
+            } catch (_: Exception) {
+            }
+        }
+
+        val connections = CopyOnWriteArrayList<HttpURLConnection>()
+        _modelState.value = ModelState.Downloading(sum(), total)
+
+        coroutineScope {
+            val workers = segments.map { seg ->
+                async(Dispatchers.IO) { downloadSegment(seg, done, connections) }
+            }
+            try {
+                var lastSave = 0L
+                while (workers.any { it.isActive }) {
+                    delay(250)
+                    _modelState.value = ModelState.Downloading(sum(), total)
+                    val now = SystemClock.uptimeMillis()
+                    if (now - lastSave > 1000) {
+                        lastSave = now
+                        persist()
+                    }
+                }
+                workers.awaitAll()
+            } finally {
+                // Chiude le connessioni: così anche i flussi bloccati in lettura si fermano subito.
+                connections.forEach {
+                    try {
+                        it.disconnect()
+                    } catch (_: Exception) {
+                    }
+                }
+                persist()
+            }
+        }
+
+        if (sum() != total || partFile.length() != total) {
+            throw IllegalStateException("file incompleto")
+        }
+        _modelState.value = ModelState.Downloading(total, total)
+        modelFile.delete()
+        if (!partFile.renameTo(modelFile)) {
+            throw IllegalStateException("impossibile salvare il modello")
+        }
+        progressFile.delete()
+        return true
+    }
+
+    private suspend fun downloadSegment(
+        seg: Segment,
+        done: AtomicLongArray,
+        connections: MutableList<HttpURLConnection>
+    ) {
+        var failures = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val before = done.get(seg.index)
+            if (before >= seg.length) return
+            try {
+                val conn = openDownload(seg.start + before, seg.end)
+                connections.add(conn)
+                try {
+                    if (conn.responseCode != 206) {
+                        throw IllegalStateException("risposta del server ${conn.responseCode}")
+                    }
+                    RandomAccessFile(partFile, "rw").use { file ->
+                        file.seek(seg.start + before)
+                        conn.inputStream.use { input ->
+                            val buffer = ByteArray(256 * 1024)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                val take = minOf(read.toLong(), seg.length - done.get(seg.index)).toInt()
+                                if (take <= 0) break
+                                file.write(buffer, 0, take)
+                                done.addAndGet(seg.index, take.toLong())
+                            }
+                        }
+                    }
+                } finally {
+                    conn.disconnect()
+                    connections.remove(conn)
+                }
+                if (done.get(seg.index) >= seg.length) return
+                throw IOException("connessione chiusa prima della fine")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!currentCoroutineContext().isActive) throw CancellationException("annullato")
+                // Se nel frattempo ha scaricato qualcosa, il tentativo conta come riuscito.
+                failures = if (done.get(seg.index) > before) 1 else failures + 1
+                if (failures > 4) throw e
+                delay(1000L * failures)
+            }
+        }
     }
 
     private fun downloadBlocking(active: () -> Boolean) {
@@ -259,6 +436,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
         llamaId = null
         modelFile.delete()
         partFile.delete()
+        progressFile.delete()
         _modelState.value = ModelState.Missing
     }
 
@@ -294,11 +472,39 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 } else {
                     llamaId = id
+                    warmUp(engine, id)
                     _modelState.value = ModelState.Loaded
                 }
             } catch (e: Throwable) {
                 _modelState.value = ModelState.Failed("Errore di caricamento: ${e.message}")
             }
+        }
+    }
+
+    @Volatile
+    private var warming = false
+
+    /**
+     * Prima prova a vuoto: porta in memoria i pesi del modello (con mmap altrimenti si leggono dalla
+     * memoria solo alla prima risposta) e prepara la parte fissa del prompt. Il primo messaggio
+     * dell'utente parte così più in fretta.
+     */
+    private suspend fun warmUp(engine: LlamaAndroid, id: Int) {
+        warming = true
+        try {
+            engine.launchCompletion(
+                id,
+                mapOf<String, Any>(
+                    "prompt" to "<|im_start|>system\n${Chat.SYSTEM}<|im_end|>\n",
+                    "emit_partial_completion" to false,
+                    "n_predict" to 1,
+                    "temperature" to 0.0
+                )
+            )
+        } catch (_: Throwable) {
+            // Il riscaldamento serve solo a velocizzare: se fallisce, il modello funziona lo stesso.
+        } finally {
+            warming = false
         }
     }
 
@@ -352,7 +558,15 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
                 val engine = llama
                 val id = llamaId
                 if (engine == null || id == null) throw IllegalStateException("modello non caricato")
-                val prompt = Chat.chatMl(Chat.SYSTEM, Chat.toWire(history), ModelSpec.HISTORY_CHARS)
+                // Il codice sta in testa al prompt, prima della conversazione: finché il file non cambia,
+                // la libreria riusa quello che ha già elaborato e calcola solo la nuova domanda.
+                val code = history.lastOrNull { it.fromUser }?.context
+                val system = if (code != null) {
+                    Chat.SYSTEM + "\n\nL'utente sta lavorando su questo file, usalo come riferimento:\n" + code
+                } else {
+                    Chat.SYSTEM
+                }
+                val prompt = Chat.chatMl(system, Chat.toWire(history, attachContext = false), ModelSpec.HISTORY_CHARS)
                 val params = mapOf<String, Any>(
                     "prompt" to prompt,
                     "emit_partial_completion" to true,
@@ -500,6 +714,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
     // ------------------------------------------------------------ testo in arrivo
 
     private fun onToken(piece: String) {
+        if (warming) return
         synchronized(bufLock) {
             pending.append(piece)
             if (SystemClock.uptimeMillis() - lastFlush >= 60) flushLocked()

@@ -171,4 +171,13 @@ class ChatTest {
         assertTrue(claude.getInt("max_tokens") > 0)
         assertEquals("user", claude.getJSONArray("messages").getJSONObject(0).getString("role"))
     }
+
+    // ---------------------------------------------------------------- codice in testa al prompt
+
+    @Test
+    fun toWire_canLeaveTheCodeOutOfTheLastQuestion() {
+        val history = listOf(ChatMsg(true, "Spiega", "File: a.py\n```\nprint(1)\n```"))
+        assertEquals("Spiega", Chat.toWire(history, attachContext = false).single().content)
+        assertTrue(Chat.toWire(history).single().content.contains("print(1)"))
+    }
 }
