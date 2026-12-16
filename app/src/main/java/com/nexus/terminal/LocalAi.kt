@@ -58,6 +58,9 @@ object ModelSpec {
     // Impostazioni scelte per la velocità su telefoni vecchi.
     const val CONTEXT = 2048
     const val MAX_NEW_TOKENS = 400
+
+    /** Domande senza codice (saluti, spiegazioni): le risposte sono brevi, quindi si taglia prima. */
+    const val TEXT_NEW_TOKENS = 220
     const val CODE_CHARS = 1500
     const val HISTORY_CHARS = 1200
 }
@@ -302,10 +305,25 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Numero di core "veloci" (frequenza almeno al 70% del massimo), limitato tra 2 e 4. */
+    private fun fastCores(): Int {
+        val total = Runtime.getRuntime().availableProcessors()
+        val freqs = (0 until total).mapNotNull { i ->
+            try {
+                java.io.File("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq")
+                    .readText().trim().toLongOrNull()
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        val max = freqs.maxOrNull()
+        val fast = if (max != null && freqs.size == total) freqs.count { it * 10 >= max * 7 } else total
+        return fast.coerceIn(2, 4)
+    }
+
     private fun startEngine(engine: LlamaAndroid, uri: Uri, mmap: Boolean): Int? {
         val pfd = ctx.contentResolver.openFileDescriptor(uri, "r") ?: return null
         val fd = pfd.detachFd()
-        val cores = Runtime.getRuntime().availableProcessors()
         val config = mapOf<String, Any>(
             "model" to uri.toString(),
             "model_fd" to fd,
@@ -314,8 +332,9 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
             "n_ctx" to ModelSpec.CONTEXT,
             "embedding" to false,
             "n_batch" to 512,
-            // La libreria di base usa solo 2 thread sui telefoni a 4 core: qui si usano tutti, fino a 4.
-            "n_threads" to cores.coerceIn(2, 4),
+            // Si usano i core veloci (2-4): sui telefoni con core lenti e veloci, mettere al lavoro
+            // anche quelli lenti rallenta tutto, perché i thread aspettano il più lento.
+            "n_threads" to fastCores(),
             "n_gpu_layers" to 0,
             "vocab_only" to false,
             "lora" to "",
@@ -354,11 +373,12 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
                 if (engine == null || id == null) throw IllegalStateException("modello non caricato")
                 // Il codice resta insieme alla domanda: il modello piccolo risponde meglio così.
                 val prompt = Chat.chatMl(Chat.SYSTEM, Chat.toWire(history), ModelSpec.HISTORY_CHARS)
+                val withCode = history.lastOrNull()?.context != null
                 val params = mapOf<String, Any>(
                     "prompt" to prompt,
                     "emit_partial_completion" to true,
                     // Risposte brevi e prevedibili: meno token da generare, quindi più veloce.
-                    "n_predict" to ModelSpec.MAX_NEW_TOKENS,
+                    "n_predict" to (if (withCode) ModelSpec.MAX_NEW_TOKENS else ModelSpec.TEXT_NEW_TOKENS),
                     "temperature" to 0.2,
                     "top_k" to 20,
                     "top_p" to 0.9,
