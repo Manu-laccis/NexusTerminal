@@ -7,6 +7,8 @@ object Prefs {
     private const val FILE = "nexus_prefs"
     private const val BLOCK_NET = "block_net_preview"
     private const val CONSOLE = "console_preview"
+    private const val ACCENT = "accent_color"
+    private const val ANIMATIONS = "animations"
 
     private fun sp(context: Context) =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -23,5 +25,19 @@ object Prefs {
 
     fun setShowConsole(context: Context, value: Boolean) {
         sp(context).edit().putBoolean(CONSOLE, value).apply()
+    }
+
+    /** Colore principale scelto (posizione nell'elenco di Look). */
+    fun accent(context: Context): Int = sp(context).getInt(ACCENT, 0)
+
+    fun setAccent(context: Context, value: Int) {
+        sp(context).edit().putInt(ACCENT, value).apply()
+    }
+
+    /** Animazioni (avvio, pioggia di codice, cursore): attive di base. */
+    fun animations(context: Context): Boolean = sp(context).getBoolean(ANIMATIONS, true)
+
+    fun setAnimations(context: Context, value: Boolean) {
+        sp(context).edit().putBoolean(ANIMATIONS, value).apply()
     }
 }

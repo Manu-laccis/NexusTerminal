@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -37,7 +38,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 
 internal val Background = Color(0xFF080808)
 internal val Panel = Color(0xFF151515)
-internal val Red = Color(0xFFFF3030)
+/** Colore principale: cambia con la scelta nelle Impostazioni. */
+internal val Red: Color get() = Look.accent
+
+/** Rosso fisso per gli stati di errore (non cambia con il colore scelto). */
+private val AlertRed = Color(0xFFFF3030)
 internal val White = Color(0xFFEAEAEA)
 internal val Grey = Color(0xFF888888)
 private val OnlineGreen = Color(0xFF55DD88)
@@ -71,8 +76,10 @@ class MainActivity : ComponentActivity() {
         window.statusBarColor = android.graphics.Color.BLACK
         window.navigationBarColor = android.graphics.Color.BLACK
 
+        Look.load(this)
+
         setContent {
-            NexusApp()
+            NexusRoot()
         }
     }
 
@@ -149,6 +156,17 @@ private fun modelLabel(state: ModelState): String = when (state) {
 
 // ------------------------------------------------------------------ app
 
+/** App con sopra la schermata d'avvio (solo se le animazioni sono attive). */
+@Composable
+private fun NexusRoot() {
+    val context = LocalContext.current
+    var boot by rememberSaveable { mutableStateOf(Look.animations) }
+    Box(Modifier.fillMaxSize().background(Background)) {
+        NexusApp()
+        if (boot) BootScreen(appVersion(context)) { boot = false }
+    }
+}
+
 @Composable
 private fun NexusApp() {
     var page by remember { mutableStateOf(Page.HOME) }
@@ -218,12 +236,15 @@ private fun NexusApp() {
                 Header(online)
 
                 when (page) {
-                    Page.HOME -> Dashboard(
-                        online = online,
-                        aiLabel = aiLabel(aiProvider, aiCloud, aiState),
-                        unread = unread,
-                        onNavigate = { page = it }
-                    )
+                    Page.HOME -> Box(Modifier.fillMaxSize()) {
+                        if (Look.animations) CodeRain(Modifier.fillMaxSize())
+                        Dashboard(
+                            online = online,
+                            aiLabel = aiLabel(aiProvider, aiCloud, aiState),
+                            unread = unread,
+                            onNavigate = { page = it }
+                        )
+                    }
 
                     Page.CODE -> CodeRoomPage(
                         vm = aiViewModel,
@@ -262,8 +283,9 @@ private fun Header(online: Boolean) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column {
+            val cursorOn = rememberBlink(Look.animations)
             Text(
-                "NEXUS",
+                "NEXUS" + if (Look.animations) (if (cursorOn) "_" else " ") else "",
                 color = Red,
                 fontSize = 25.sp,
                 fontWeight = FontWeight.Bold
@@ -277,7 +299,7 @@ private fun Header(online: Boolean) {
 
         Text(
             if (online) "● ONLINE" else "● OFFLINE",
-            color = if (online) OnlineGreen else Red,
+            color = if (online) OnlineGreen else AlertRed,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold
         )
@@ -671,6 +693,14 @@ private fun SettingsPage(vm: AiViewModel, aiState: ModelState) {
     ) {
         Text("SETTINGS", color = Red, fontSize = 21.sp)
         Spacer(Modifier.height(18.dp))
+
+        Text("ASPETTO", color = Grey, fontSize = 11.sp)
+        AccentPicker(Look.accentIndex) { Look.selectAccent(context, it) }
+        SettingRow("Animazioni (avvio e pioggia di codice)", Look.animations) {
+            Look.setAnimations(context, it)
+        }
+
+        Spacer(Modifier.height(20.dp))
 
         Text("ASSISTENTE AI", color = Grey, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
