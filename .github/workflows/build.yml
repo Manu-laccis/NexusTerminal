@@ -32,7 +32,15 @@ jobs:
           gradle-version: '8.14.3'
 
       - name: Build APK
-        run: gradle assembleDebug --stacktrace
+        run: gradle testDebugUnitTest assembleDebug --stacktrace
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: app/build/reports/tests/testDebugUnitTest
+          if-no-files-found: ignore
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

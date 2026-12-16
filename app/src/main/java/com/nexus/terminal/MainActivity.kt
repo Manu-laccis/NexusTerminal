@@ -197,7 +197,7 @@ private fun Dashboard(onNavigate: (Page) -> Unit) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatCard("STATUS", "ONLINE", Modifier.weight(1f))
-                StatCard("VERSION", "1.2", Modifier.weight(1f))
+                StatCard("VERSION", "1.3", Modifier.weight(1f))
             }
         }
 
@@ -427,7 +427,7 @@ private fun SettingsPage() {
         Spacer(Modifier.height(24.dp))
 
         Text("NEXUS TERMINAL", color = White)
-        Text("Versione 1.2.0", color = Grey, fontSize = 12.sp)
+        Text("Versione 1.3.0", color = Grey, fontSize = 12.sp)
         Text(
             "Le preferenze sono temporanee in questa versione.",
             color = Grey,

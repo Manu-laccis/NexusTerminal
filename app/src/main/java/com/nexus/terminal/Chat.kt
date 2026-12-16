@@ -1,0 +1,246 @@
+package com.nexus.terminal
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
+
+/** Dove gira l'assistente: sul telefono o sui server di Groq / Anthropic. */
+enum class Provider(val label: String, val title: String) {
+    LOCAL("LOCALE", "Locale"),
+    GROQ("GROQ", "Groq"),
+    CLAUDE("CLAUDE", "Claude")
+}
+
+data class ChatMsg(
+    val fromUser: Boolean,
+    val text: String,
+    val context: String? = null,
+    val isError: Boolean = false
+)
+
+data class WireMsg(val role: String, val content: String)
+
+sealed interface SseEvent {
+    data class Text(val text: String) : SseEvent
+    data object Done : SseEvent
+    data class Error(val message: String) : SseEvent
+    data object Ignore : SseEvent
+}
+
+class CloudException(message: String, val code: Int = 0) : Exception(message)
+
+/**
+ * Logica senza dipendenze da Android, così si può provare con test automatici:
+ * pulizia della chiave, messaggi, formato delle richieste, lettura delle risposte in streaming.
+ */
+object Chat {
+
+    const val SYSTEM =
+        "Sei Nexus, un assistente di programmazione. " +
+            "Rispondi in italiano, in modo breve e preciso. " +
+            "Scrivi il codice dentro blocchi ``` con il nome del linguaggio."
+
+    /**
+     * Ripulisce una chiave incollata: spazi, a capo, virgolette, prefisso "Bearer"
+     * e caratteri invisibili. Un a capo dentro l'intestazione HTTP fa andare in errore
+     * la connessione, quindi va sempre tolto prima dell'invio.
+     */
+    fun sanitizeKey(raw: String): String {
+        var k = raw.trim().trim('"', '\'', '`')
+        k = k.replace(Regex("(?i)^\\s*bearer\\s+"), "")
+        k = k.filter { it.code in 33..126 }
+        return k.trim('"', '\'', '`')
+    }
+
+    fun keyProblem(key: String): String? = when {
+        key.isEmpty() -> "Incolla prima la chiave."
+        key.length < 20 -> "La chiave sembra troppo corta. Copiala per intero."
+        else -> null
+    }
+
+    private fun prefixHint(p: Provider, key: String): String = when {
+        p == Provider.GROQ && key.isNotEmpty() && !key.startsWith("gsk_") ->
+            " Le chiavi Groq di solito iniziano con gsk_."
+
+        p == Provider.CLAUDE && key.isNotEmpty() && !key.startsWith("sk-ant-") ->
+            " Le chiavi Claude di solito iniziano con sk-ant-."
+
+        else -> ""
+    }
+
+    /** Trasforma la cronologia in messaggi per l'API: niente errori, ruoli alternati, inizia da utente. */
+    fun toWire(history: List<ChatMsg>): List<WireMsg> {
+        val out = mutableListOf<WireMsg>()
+        history.forEachIndexed { i, m ->
+            if (m.isError) return@forEachIndexed
+            val role = if (m.fromUser) "user" else "assistant"
+            var body = m.text
+            if (i == history.lastIndex && m.fromUser && m.context != null) {
+                body += "\n\n" + m.context
+            }
+            if (body.isBlank()) return@forEachIndexed
+            val last = out.lastOrNull()
+            if (last != null && last.role == role) {
+                out[out.lastIndex] = WireMsg(role, last.content + "\n\n" + body)
+            } else {
+                out.add(WireMsg(role, body))
+            }
+        }
+        while (out.isNotEmpty() && out.first().role != "user") out.removeAt(0)
+        return out
+    }
+
+    fun codeBlock(fileName: String, code: String, limit: Int): String {
+        val cut = code.length > limit
+        return "File: $fileName\n```\n${code.take(limit)}\n```" +
+            if (cut) "\n(file troncato: mostrati i primi $limit caratteri)" else ""
+    }
+
+    /** Formato ChatML (Qwen). Si tiene la cronologia recente entro un budget di caratteri. */
+    fun chatMl(system: String, msgs: List<WireMsg>, budgetChars: Int): String {
+        val picked = ArrayDeque<String>()
+        var left = budgetChars
+        for (i in msgs.indices.reversed()) {
+            val m = msgs[i]
+            val isLast = i == msgs.lastIndex
+            if (!isLast) {
+                if (left - m.content.length < 0) break
+                left -= m.content.length
+            }
+            picked.addFirst("<|im_start|>${m.role}\n${m.content}<|im_end|>\n")
+        }
+        return "<|im_start|>system\n$system<|im_end|>\n" +
+            picked.joinToString("") +
+            "<|im_start|>assistant\n"
+    }
+
+    fun groqBody(model: String, msgs: List<WireMsg>): String {
+        val all = JSONArray()
+        all.put(JSONObject().put("role", "system").put("content", SYSTEM))
+        msgs.forEach { all.put(JSONObject().put("role", it.role).put("content", it.content)) }
+        return JSONObject()
+            .put("model", model)
+            .put("messages", all)
+            .put("stream", true)
+            .put("temperature", 0.3)
+            .put("max_tokens", 2048)
+            .toString()
+    }
+
+    fun claudeBody(model: String, msgs: List<WireMsg>): String {
+        val arr = JSONArray()
+        msgs.forEach { arr.put(JSONObject().put("role", it.role).put("content", it.content)) }
+        return JSONObject()
+            .put("model", model)
+            .put("max_tokens", 4096)
+            .put("stream", true)
+            .put("system", SYSTEM)
+            .put("messages", arr)
+            .toString()
+    }
+
+    /** Legge una riga "data:" di una risposta in streaming (SSE). */
+    fun parseSse(p: Provider, data: String): SseEvent {
+        if (data == "[DONE]") return SseEvent.Done
+        val j = try {
+            JSONObject(data)
+        } catch (_: Exception) {
+            return SseEvent.Ignore
+        }
+        j.optJSONObject("error")?.let {
+            return SseEvent.Error(it.optString("message", "Errore del servizio"))
+        }
+        if (p == Provider.CLAUDE) {
+            return when (j.optString("type")) {
+                "content_block_delta" -> {
+                    val d = j.optJSONObject("delta")
+                    if (d != null && d.optString("type") == "text_delta" && !d.isNull("text")) {
+                        SseEvent.Text(d.getString("text"))
+                    } else {
+                        SseEvent.Ignore
+                    }
+                }
+
+                "message_stop" -> SseEvent.Done
+                else -> SseEvent.Ignore
+            }
+        }
+        val delta = j.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
+        if (delta != null && !delta.isNull("content")) {
+            val t = delta.getString("content")
+            if (t.isNotEmpty()) return SseEvent.Text(t)
+        }
+        return SseEvent.Ignore
+    }
+
+    private val NOT_CHAT = listOf("whisper", "guard", "tts", "playai", "orpheus", "embed")
+
+    fun parseModels(p: Provider, body: String): List<String> {
+        val arr = try {
+            JSONObject(body).optJSONArray("data")
+        } catch (_: Exception) {
+            null
+        } ?: return emptyList()
+        val ids = (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.optString("id")?.takeIf { it.isNotBlank() }
+        }
+        return if (p == Provider.GROQ) {
+            ids.filter { id -> NOT_CHAT.none { id.contains(it, ignoreCase = true) } }.sorted()
+        } else {
+            ids
+        }
+    }
+
+    fun defaultModel(p: Provider, models: List<String>): String = when (p) {
+        Provider.GROQ -> models.firstOrNull { it == "llama-3.3-70b-versatile" }
+            ?: models.firstOrNull { it.contains("llama", ignoreCase = true) }
+            ?: models.first()
+
+        Provider.CLAUDE -> models.firstOrNull { it.contains("sonnet", ignoreCase = true) }
+            ?: models.first()
+
+        Provider.LOCAL -> models.first()
+    }
+
+    /** Messaggio chiaro in italiano per una risposta di errore del server. */
+    fun httpError(p: Provider, code: Int, body: String, key: String = ""): String {
+        val detail = try {
+            when (val e = JSONObject(body).opt("error")) {
+                is JSONObject -> e.optString("message")
+                is String -> e
+                else -> ""
+            }
+        } catch (_: Exception) {
+            ""
+        }
+        val extra = if (detail.isNotBlank()) " ($detail)" else ""
+        return when (code) {
+            401 -> "Chiave non valida o scaduta. Controlla di averla copiata per intero." +
+                prefixHint(p, key)
+
+            403 -> "Accesso negato (403). La chiave non ha i permessi, oppure il servizio " +
+                "blocca questa rete o la VPN.$extra"
+
+            404 -> "Modello non trovato. Scegline un altro dall'elenco.$extra"
+            408 -> "Il server ha impiegato troppo tempo. Riprova."
+            413 -> "Richiesta troppo lunga. Prova con un file più corto.$extra"
+            429 -> "Troppe richieste o limite raggiunto. Aspetta un minuto e riprova.$extra"
+            400 -> "Richiesta rifiutata dal servizio.$extra"
+            in 500..599 -> "Il servizio è sovraccarico o non disponibile ($code). Riprova tra poco."
+            else -> "Errore $code.$extra"
+        }
+    }
+
+    fun friendlyNetworkError(e: Throwable): String = when (e) {
+        is UnknownHostException -> "Nessuna connessione a internet (server non raggiungibile)."
+        is SocketTimeoutException -> "Il server non risponde (tempo scaduto). Riprova."
+        is SSLException -> "Errore di connessione sicura. Controlla data e ora del telefono, " +
+            "oppure prova a disattivare la VPN."
+
+        is ConnectException -> "Impossibile collegarsi al server. Controlla la rete."
+        else -> "Errore di rete: ${e.message ?: e.javaClass.simpleName}"
+    }
+}

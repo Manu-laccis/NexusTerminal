@@ -13,8 +13,8 @@ android {
         applicationId = "com.nexus.terminal"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
 
         // La libreria llama.cpp include solo librerie a 64 bit.
         ndk {
@@ -78,4 +78,8 @@ dependencies {
 
     // Motore llama.cpp per Android (inferenza locale di modelli GGUF)
     implementation("io.github.ljcamargo:llamacpp-kotlin:0.4.0")
+
+    testImplementation("junit:junit:4.13.2")
+    // org.json vero per i test sul computer (su Android c'è già).
+    testImplementation("org.json:json:20240303")
 }

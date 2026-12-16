@@ -67,11 +67,10 @@ private sealed interface RunUi {
     data class Preview(val html: String) : RunUi
 }
 
-private val EditorBg = Color(0xFF0D0D0D)
-private val UserBubble = Color(0xFF2A1212)
-private val Green = Color(0xFF55DD88)
+internal val EditorBg = Color(0xFF0D0D0D)
+internal val UserBubble = Color(0xFF2A1212)
+internal val Green = Color(0xFF55DD88)
 
-private const val MAX_CODE_CHARS = 2500
 
 @Composable
 fun CodeRoomPage(vm: AiViewModel) {
@@ -87,7 +86,14 @@ fun CodeRoomPage(vm: AiViewModel) {
     var runUi by remember { mutableStateOf<RunUi?>(null) }
 
     val aiState by vm.modelState.collectAsState()
+    val aiProvider by vm.provider.collectAsState()
+    val aiConnected by vm.connected.collectAsState()
     val aiBusy by vm.busy.collectAsState()
+
+    // Il modello locale si carica appena si apre la Code Room, così è pronto quando serve.
+    LaunchedEffect(aiProvider, aiState) {
+        if (aiProvider == Provider.LOCAL && aiState == ModelState.Ready) vm.loadModel()
+    }
 
     fun save() {
         if (dirty) {
@@ -133,11 +139,11 @@ fun CodeRoomPage(vm: AiViewModel) {
     }
 
     fun askAiToFix(error: String) {
-        val ctx = "File: $current\n```\n${text.take(MAX_CODE_CHARS)}\n```"
         vm.send(
             "Questo codice dà un errore. Spiegalo e scrivi la versione corretta.\n\nErrore:\n" +
                 error.take(500),
-            ctx
+            current,
+            text
         )
         tab = 1
     }
@@ -281,7 +287,7 @@ fun CodeRoomPage(vm: AiViewModel) {
                 runUi?.let { ui ->
                     RunPanel(
                         ui = ui,
-                        canAskAi = aiState == ModelState.Loaded && !aiBusy,
+                        canAskAi = aiConnected && !aiBusy,
                         onAskAi = { error -> askAiToFix(error) },
                         onClose = { runUi = null }
                     )
@@ -533,380 +539,4 @@ private fun NameDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
             }
         }
     )
-}
-
-// ------------------------------------------------------------------ assistente
-
-@Composable
-private fun AssistantTab(
-    vm: AiViewModel,
-    fileName: String,
-    code: String,
-    onUseCode: (String) -> Unit
-) {
-    val state by vm.modelState.collectAsState()
-    val messages by vm.messages.collectAsState()
-    val busy by vm.busy.collectAsState()
-
-    var input by remember { mutableStateOf("") }
-    var withCode by remember { mutableStateOf(true) }
-
-    LaunchedEffect(state) {
-        if (state == ModelState.Ready) vm.loadModel()
-    }
-
-    fun codeContext(): String? =
-        if (withCode && code.isNotBlank()) {
-            "File: $fileName\n```\n${code.take(MAX_CODE_CHARS)}\n```"
-        } else {
-            null
-        }
-
-    fun ask(question: String) {
-        vm.send(question, codeContext())
-    }
-
-    val ready = state == ModelState.Loaded && !busy
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        ModelCard(vm, state)
-
-        val listState = rememberLazyListState()
-        val lastLength = messages.lastOrNull()?.text?.length ?: 0
-        LaunchedEffect(messages.size, lastLength) {
-            if (messages.isNotEmpty()) listState.scrollToItem(messages.lastIndex)
-        }
-
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (messages.isEmpty()) {
-                item {
-                    Text(
-                        "Scrivi una domanda o usa uno dei pulsanti qui sotto. " +
-                            "L'assistente legge il file aperto nell'editor e risponde sul telefono, senza internet.",
-                        color = Grey,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
-                }
-            }
-            itemsIndexed(messages) { _, msg ->
-                MessageBubble(msg, onUseCode)
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            QuickAction("Spiega", ready) { ask("Spiega cosa fa questo codice.") }
-            QuickAction("Correggi", ready) {
-                ask("Trova gli errori in questo codice e scrivi la versione corretta.")
-            }
-            QuickAction("Commenta", ready) {
-                ask("Aggiungi commenti brevi a questo codice e riscrivilo.")
-            }
-            QuickAction("Ottimizza", ready) {
-                ask("Rendi questo codice più semplice ed efficiente.")
-            }
-            QuickAction("Test", ready) { ask("Scrivi dei test per questo codice.") }
-            Text(
-                if (withCode) "CODICE: SÌ" else "CODICE: NO",
-                color = if (withCode) Green else Grey,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .clickable { withCode = !withCode }
-                    .padding(8.dp)
-            )
-            Text(
-                "PULISCI",
-                color = Grey,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .clickable { vm.clearChat() }
-                    .padding(8.dp)
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp)
-                .padding(bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            BasicTextField(
-                value = input,
-                onValueChange = { input = it },
-                maxLines = 4,
-                enabled = state == ModelState.Loaded,
-                textStyle = TextStyle(color = White, fontSize = 15.sp),
-                cursorBrush = SolidColor(Red),
-                modifier = Modifier
-                    .weight(1f)
-                    .background(Panel, RoundedCornerShape(12.dp))
-                    .padding(14.dp),
-                decorationBox = { inner ->
-                    Box {
-                        if (input.isEmpty()) {
-                            Text(
-                                if (state == ModelState.Loaded) "Chiedi qualcosa..." else "Assistente non attivo",
-                                color = Grey
-                            )
-                        }
-                        inner()
-                    }
-                }
-            )
-            Spacer(Modifier.width(6.dp))
-            if (busy) {
-                IconButton(onClick = { vm.stop() }) {
-                    Icon(Icons.Default.Close, contentDescription = "Ferma", tint = Red)
-                }
-            } else {
-                IconButton(
-                    onClick = {
-                        val q = input.trim()
-                        if (q.isNotEmpty()) {
-                            ask(q)
-                            input = ""
-                        }
-                    },
-                    enabled = ready
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Invia",
-                        tint = if (ready) Red else Grey
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickAction(label: String, enabled: Boolean, onClick: () -> Unit) {
-    Text(
-        label,
-        color = if (enabled) White else Grey,
-        fontSize = 12.sp,
-        modifier = Modifier
-            .background(Panel, RoundedCornerShape(16.dp))
-            .clickable(enabled = enabled) { onClick() }
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-    )
-}
-
-@Composable
-private fun ModelCard(vm: AiViewModel, state: ModelState) {
-    val cardModifier = Modifier
-        .fillMaxWidth()
-        .padding(12.dp)
-        .background(Panel, RoundedCornerShape(12.dp))
-        .padding(14.dp)
-
-    when (state) {
-        ModelState.Loaded -> {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    "● ${ModelSpec.NAME} attivo · offline",
-                    color = Green,
-                    fontSize = 11.sp
-                )
-            }
-        }
-
-        ModelState.Missing -> Column(cardModifier) {
-            Text("ASSISTENTE AI LOCALE", color = Red, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "Serve scaricare il modello ${ModelSpec.NAME} (${ModelSpec.SIZE_LABEL}). " +
-                    "Si fa una volta sola, meglio con il Wi-Fi. Dopo funziona senza internet.",
-                color = White,
-                fontSize = 12.sp
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "SCARICA MODELLO",
-                color = Red,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .clickable { vm.download() }
-                    .padding(vertical = 6.dp)
-            )
-        }
-
-        is ModelState.Downloading -> Column(cardModifier) {
-            val fraction = if (state.total > 0) {
-                (state.done.toFloat() / state.total.toFloat()).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
-            Text("DOWNLOAD IN CORSO", color = Red, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(10.dp))
-            LinearProgressIndicator(
-                progress = { fraction },
-                color = Red,
-                trackColor = Background,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "${state.done / 1_000_000} / ${state.total / 1_000_000} MB",
-                color = Grey,
-                fontSize = 12.sp
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "ANNULLA",
-                color = White,
-                fontSize = 12.sp,
-                modifier = Modifier
-                    .clickable { vm.cancelDownload() }
-                    .padding(vertical = 6.dp)
-            )
-        }
-
-        ModelState.Ready, ModelState.Loading -> Row(
-            modifier = cardModifier,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CircularProgressIndicator(
-                color = Red,
-                strokeWidth = 2.dp,
-                modifier = Modifier.width(22.dp).height(22.dp)
-            )
-            Spacer(Modifier.width(12.dp))
-            Text("Caricamento del modello...", color = White, fontSize = 13.sp)
-        }
-
-        is ModelState.Failed -> Column(cardModifier) {
-            Text("PROBLEMA", color = Red, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(6.dp))
-            Text(state.message, color = White, fontSize = 12.sp)
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                Text(
-                    "RIPROVA",
-                    color = Red,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clickable {
-                            if (vm.hasModelFile()) vm.loadModel() else vm.download()
-                        }
-                        .padding(vertical = 6.dp)
-                )
-                Text(
-                    "ELIMINA MODELLO",
-                    color = Grey,
-                    modifier = Modifier
-                        .clickable { vm.deleteModel() }
-                        .padding(vertical = 6.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun MessageBubble(msg: ChatMsg, onUseCode: (String) -> Unit) {
-    val clipboard = LocalClipboardManager.current
-
-    if (msg.fromUser) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Text(
-                msg.text,
-                color = White,
-                fontSize = 14.sp,
-                modifier = Modifier
-                    .background(UserBubble, RoundedCornerShape(12.dp))
-                    .padding(12.dp)
-            )
-        }
-        return
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Panel, RoundedCornerShape(12.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        if (msg.text.isBlank()) {
-            Text("...", color = Grey)
-        }
-        splitBlocks(msg.text).forEach { (isCode, content) ->
-            if (!isCode) {
-                Text(content, color = White, fontSize = 14.sp)
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(EditorBg, RoundedCornerShape(8.dp))
-                        .padding(10.dp)
-                ) {
-                    Text(
-                        content,
-                        color = White,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        modifier = Modifier.horizontalScroll(rememberScrollState())
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                        Text(
-                            "COPIA",
-                            color = Grey,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable {
-                                clipboard.setText(AnnotatedString(content))
-                            }
-                        )
-                        Text(
-                            "USA NELL'EDITOR",
-                            color = Red,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable { onUseCode(content) }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** Divide il testo in pezzi di prosa (false) e blocchi di codice (true). */
-private fun splitBlocks(text: String): List<Pair<Boolean, String>> {
-    val result = mutableListOf<Pair<Boolean, String>>()
-    text.split("```").forEachIndexed { index, part ->
-        if (index % 2 == 1) {
-            val code = part.substringAfter('\n', "").trimEnd()
-            if (code.isNotEmpty()) result.add(true to code)
-        } else {
-            val prose = part.trim()
-            if (prose.isNotEmpty()) result.add(false to prose)
-        }
-    }
-    return result
 }
