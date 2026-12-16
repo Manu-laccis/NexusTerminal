@@ -181,6 +181,9 @@ private fun NexusApp() {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
+                    // Dice ai figli che lo spazio della barra in basso è già occupato: così
+                    // imePadding() toglie la tastiera una volta sola e non lascia un vuoto nero.
+                    .consumeWindowInsets(padding)
                     .background(Background)
             ) {
                 Header(online)
