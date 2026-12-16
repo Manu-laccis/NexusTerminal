@@ -180,4 +180,26 @@ class ChatTest {
         assertEquals("Spiega", Chat.toWire(history, attachContext = false).single().content)
         assertTrue(Chat.toWire(history).single().content.contains("print(1)"))
     }
+
+    @Test
+    fun toWire_withoutCodeSkipsEarlierTurnsThatHadCode() {
+        val history = listOf(
+            ChatMsg(true, "Spiega", "File: a.py\n```\nprint(\"Ciao\")\n```"),
+            ChatMsg(false, "Stampa Ciao."),
+            ChatMsg(true, "Chi era Dante?", null)
+        )
+        val wire = Chat.toWire(history)
+        assertEquals(1, wire.size)
+        assertEquals("Chi era Dante?", wire.single().content)
+    }
+
+    @Test
+    fun toWire_withCodeKeepsEarlierTurns() {
+        val history = listOf(
+            ChatMsg(true, "Spiega", "File: a.py\n```\nprint(1)\n```"),
+            ChatMsg(false, "Stampa 1."),
+            ChatMsg(true, "E ora?", "File: a.py\n```\nprint(2)\n```")
+        )
+        assertEquals(3, Chat.toWire(history).size)
+    }
 }

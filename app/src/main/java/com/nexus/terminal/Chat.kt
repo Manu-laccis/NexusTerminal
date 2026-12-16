@@ -78,8 +78,20 @@ object Chat {
      */
     fun toWire(history: List<ChatMsg>, attachContext: Boolean = true): List<WireMsg> {
         val out = mutableListOf<WireMsg>()
+        // Se l'ultima domanda è senza codice (CODICE: NO), i turni precedenti legati al codice
+        // non vanno ripresi: il modello li ripeterebbe (es. rimettendo il vecchio esempio).
+        val dropCodeTurns = history.lastOrNull()?.let { it.fromUser && it.context == null } == true
+        var skipReply = false
         history.forEachIndexed { i, m ->
             if (m.isError) return@forEachIndexed
+            if (dropCodeTurns && i != history.lastIndex) {
+                if (m.fromUser) {
+                    skipReply = m.context != null
+                    if (skipReply) return@forEachIndexed
+                } else if (skipReply) {
+                    return@forEachIndexed
+                }
+            }
             val role = if (m.fromUser) "user" else "assistant"
             var body = m.text
             if (attachContext && i == history.lastIndex && m.fromUser && m.context != null) {
