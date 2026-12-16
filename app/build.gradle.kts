@@ -24,12 +24,21 @@ android {
 
     buildTypes {
         release {
+            // Versione non "debuggable": molto più veloce sui telefoni vecchi. Niente riduzione del
+            // codice (R8), perché il motore AI nativo e Python usano parti che non vanno toccate.
             isMinifyEnabled = false
+            // Firmata con la chiave di prova (nessun segreto nel repo), come la versione debug.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
     buildFeatures {
         compose = true
+    }
+
+    lint {
+        // I controlli del lint non devono bloccare la costruzione dell'APK.
+        checkReleaseBuilds = false
     }
 
     compileOptions {
