@@ -1,5 +1,9 @@
 package com.nexus.terminal
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -8,8 +12,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -17,6 +23,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -27,6 +35,7 @@ internal val Panel = Color(0xFF151515)
 internal val Red = Color(0xFFFF3030)
 internal val White = Color(0xFFEAEAEA)
 internal val Grey = Color(0xFF888888)
+private val OnlineGreen = Color(0xFF55DD88)
 
 private enum class Page(val label: String) {
     HOME("Home"),
@@ -35,12 +44,6 @@ private enum class Page(val label: String) {
     ALERTS("Alerts"),
     SETTINGS("Settings")
 }
-
-private data class Notice(
-    val title: String,
-    val message: String,
-    val read: Boolean = false
-)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,20 +58,85 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+// ------------------------------------------------------------------ rete e versione
+
+private fun isOnline(context: Context): Boolean {
+    val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+    val network = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(network) ?: return false
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+}
+
+/** Stato reale della connessione: si aggiorna da solo quando la rete cambia. */
+@Composable
+private fun rememberOnline(): Boolean {
+    val context = LocalContext.current
+    var online by remember { mutableStateOf(isOnline(context)) }
+
+    DisposableEffect(context) {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                online = true
+            }
+
+            override fun onLost(network: Network) {
+                online = false
+            }
+        }
+        try {
+            cm?.registerDefaultNetworkCallback(callback)
+        } catch (_: Exception) {
+        }
+        onDispose {
+            try {
+                cm?.unregisterNetworkCallback(callback)
+            } catch (_: Exception) {
+            }
+        }
+    }
+    return online
+}
+
+private fun appVersion(context: Context): String = try {
+    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
+} catch (_: Exception) {
+    "?"
+}
+
+private fun aiLabel(
+    provider: Provider,
+    cloud: Map<Provider, CloudState>,
+    state: ModelState
+): String = when (provider) {
+    Provider.LOCAL -> "LOCALE · " + modelLabel(state)
+    else -> provider.label +
+        if (cloud[provider] is CloudState.Connected) " · CONNESSO" else " · NON CONNESSO"
+}
+
+private fun modelLabel(state: ModelState): String = when (state) {
+    ModelState.Missing -> "NON SCARICATO"
+    is ModelState.Downloading -> "DOWNLOAD..."
+    ModelState.Ready -> "PRONTO"
+    ModelState.Loading -> "CARICAMENTO..."
+    ModelState.Loaded -> "ATTIVO"
+    is ModelState.Failed -> "ERRORE"
+}
+
+// ------------------------------------------------------------------ app
+
 @Composable
 private fun NexusApp() {
     var page by remember { mutableStateOf(Page.HOME) }
+    var openRequest by remember { mutableStateOf<String?>(null) }
     val aiViewModel: AiViewModel = viewModel()
 
-    var notices by remember {
-        mutableStateOf(
-            listOf(
-                Notice("Sistema avviato", "NEXUS è operativo."),
-                Notice("Connessione", "Interfaccia locale pronta."),
-                Notice("Benvenuto", "Centro comandi inizializzato.")
-            )
-        )
-    }
+    val notices by NoticeCenter.items.collectAsState()
+    val aiState by aiViewModel.modelState.collectAsState()
+    val aiProvider by aiViewModel.provider.collectAsState()
+    val aiCloud by aiViewModel.cloud.collectAsState()
+    val online = rememberOnline()
+    val unread = notices.count { !it.read }
 
     MaterialTheme {
         Scaffold(
@@ -88,10 +156,13 @@ private fun NexusApp() {
                             selected = page == item,
                             onClick = { page = item },
                             icon = {
-                                Icon(
-                                    icon,
-                                    contentDescription = item.label
-                                )
+                                if (item == Page.ALERTS && unread > 0) {
+                                    BadgedBox(badge = { Badge { Text(unread.toString()) } }) {
+                                        Icon(icon, contentDescription = item.label)
+                                    }
+                                } else {
+                                    Icon(icon, contentDescription = item.label)
+                                }
                             },
                             label = { Text(item.label) },
                             colors = NavigationBarItemDefaults.colors(
@@ -112,27 +183,36 @@ private fun NexusApp() {
                     .padding(padding)
                     .background(Background)
             ) {
-                Header()
+                Header(online)
 
                 when (page) {
                     Page.HOME -> Dashboard(
+                        online = online,
+                        aiLabel = aiLabel(aiProvider, aiCloud, aiState),
+                        unread = unread,
                         onNavigate = { page = it }
                     )
 
-                    Page.CODE -> CodeRoomPage(aiViewModel)
+                    Page.CODE -> CodeRoomPage(
+                        vm = aiViewModel,
+                        openRequest = openRequest,
+                        onOpenHandled = { openRequest = null }
+                    )
 
-                    Page.SEARCH -> SearchPage()
+                    Page.SEARCH -> SearchPage(
+                        onOpenFile = {
+                            openRequest = it
+                            page = Page.CODE
+                        },
+                        onNavigate = { page = it }
+                    )
 
                     Page.ALERTS -> AlertsPage(
                         notices = notices,
-                        onReadAll = {
-                            notices = notices.map {
-                                it.copy(read = true)
-                            }
-                        }
+                        onReadAll = { NoticeCenter.markAllRead() }
                     )
 
-                    Page.SETTINGS -> SettingsPage()
+                    Page.SETTINGS -> SettingsPage(aiViewModel, aiState)
                 }
             }
         }
@@ -140,7 +220,7 @@ private fun NexusApp() {
 }
 
 @Composable
-private fun Header() {
+private fun Header(online: Boolean) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -164,8 +244,8 @@ private fun Header() {
         }
 
         Text(
-            "● ONLINE",
-            color = Color(0xFF55DD88),
+            if (online) "● ONLINE" else "● OFFLINE",
+            color = if (online) OnlineGreen else Red,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold
         )
@@ -173,7 +253,15 @@ private fun Header() {
 }
 
 @Composable
-private fun Dashboard(onNavigate: (Page) -> Unit) {
+private fun Dashboard(
+    online: Boolean,
+    aiLabel: String,
+    unread: Int,
+    onNavigate: (Page) -> Unit
+) {
+    val context = LocalContext.current
+    val fileCount = remember { CodeStore.list(context).size }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -196,8 +284,15 @@ private fun Dashboard(onNavigate: (Page) -> Unit) {
 
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard("STATUS", "ONLINE", Modifier.weight(1f))
-                StatCard("VERSION", "1.3", Modifier.weight(1f))
+                StatCard("RETE", if (online) "ONLINE" else "OFFLINE", Modifier.weight(1f))
+                StatCard("VERSIONE", appVersion(context), Modifier.weight(1f))
+            }
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatCard("ASSISTENTE AI", aiLabel, Modifier.weight(1f))
+                StatCard("FILE DI CODICE", fileCount.toString(), Modifier.weight(1f))
             }
         }
 
@@ -220,7 +315,7 @@ private fun Dashboard(onNavigate: (Page) -> Unit) {
         item {
             QuickCard(
                 "Ricerca",
-                "Cerca all'interno di NEXUS",
+                "Cerca nei tuoi file di codice",
                 Icons.Default.Search
             ) { onNavigate(Page.SEARCH) }
         }
@@ -228,7 +323,7 @@ private fun Dashboard(onNavigate: (Page) -> Unit) {
         item {
             QuickCard(
                 "Notifiche",
-                "Visualizza gli avvisi del sistema",
+                if (unread > 0) "$unread nuove" else "Nessuna nuova notifica",
                 Icons.Default.Notifications
             ) { onNavigate(Page.ALERTS) }
         }
@@ -236,7 +331,7 @@ private fun Dashboard(onNavigate: (Page) -> Unit) {
         item {
             QuickCard(
                 "Impostazioni",
-                "Configura l'interfaccia",
+                "Assistente AI e anteprima HTML",
                 Icons.Default.Settings
             ) { onNavigate(Page.SETTINGS) }
         }
@@ -269,7 +364,7 @@ private fun StatCard(
             value,
             color = Red,
             fontWeight = FontWeight.Bold,
-            fontSize = 20.sp
+            fontSize = 18.sp
         )
     }
 }
@@ -300,61 +395,167 @@ private fun QuickCard(
     }
 }
 
+// ------------------------------------------------------------------ ricerca
+
+private data class SearchHit(val file: String, val detail: String)
+
+private data class Section(val page: Page, val title: String, val description: String)
+
+private val sections = listOf(
+    Section(Page.HOME, "Dashboard", "Stato di rete, assistente AI e file"),
+    Section(Page.CODE, "Code Room", "Editor di codice con assistente AI offline"),
+    Section(Page.ALERTS, "Notifiche", "Eventi dell'app: modello, errori di esecuzione"),
+    Section(Page.SETTINGS, "Impostazioni", "Anteprima HTML e assistente AI")
+)
+
+private fun searchFiles(context: Context, files: List<String>, q: String): List<SearchHit> {
+    val found = ArrayList<SearchHit>()
+    for (name in files) {
+        if (name.contains(q, ignoreCase = true)) {
+            found.add(SearchHit(name, "nome del file"))
+        }
+        var shown = 0
+        for ((index, line) in CodeStore.read(context, name).lines().withIndex()) {
+            if (line.contains(q, ignoreCase = true)) {
+                found.add(SearchHit(name, "riga ${index + 1}: ${line.trim().take(80)}"))
+                shown++
+                if (shown >= 3) break
+            }
+        }
+        if (found.size >= 40) break
+    }
+    return found
+}
+
 @Composable
-private fun SearchPage() {
+private fun SearchPage(
+    onOpenFile: (String) -> Unit,
+    onNavigate: (Page) -> Unit
+) {
+    val context = LocalContext.current
     var query by remember { mutableStateOf("") }
+    val files = remember { CodeStore.list(context) }
+    val q = query.trim()
 
-    val options = listOf(
-        "Dashboard",
-        "Notifiche",
-        "Impostazioni",
-        "Sistema",
-        "NEXUS Terminal"
-    )
+    val hits = remember(q) {
+        if (q.length < 2) emptyList<SearchHit>() else searchFiles(context, files, q)
+    }
+    val matchedSections = remember(q) {
+        if (q.isEmpty()) {
+            emptyList<Section>()
+        } else {
+            sections.filter {
+                it.title.contains(q, ignoreCase = true) ||
+                    it.description.contains(q, ignoreCase = true)
+            }
+        }
+    }
 
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .padding(18.dp)
     ) {
-        Text("SEARCH", color = Red, fontSize = 21.sp)
-        Spacer(Modifier.height(16.dp))
+        item {
+            Text("SEARCH", color = Red, fontSize = 21.sp)
+            Spacer(Modifier.height(16.dp))
 
-        BasicTextField(
-            value = query,
-            onValueChange = { query = it },
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Panel, RoundedCornerShape(10.dp))
-                .padding(16.dp),
-            textStyle = androidx.compose.ui.text.TextStyle(
-                color = White,
-                fontSize = 16.sp
-            ),
-            decorationBox = { inner ->
-                Box {
-                    if (query.isEmpty()) {
-                        Text("Cerca...", color = Grey)
+            BasicTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Panel, RoundedCornerShape(10.dp))
+                    .padding(16.dp),
+                textStyle = TextStyle(
+                    color = White,
+                    fontSize = 16.sp
+                ),
+                decorationBox = { inner ->
+                    Box {
+                        if (query.isEmpty()) {
+                            Text("Cerca nei file e nelle sezioni...", color = Grey)
+                        }
+                        inner()
                     }
-                    inner()
+                }
+            )
+            Spacer(Modifier.height(20.dp))
+        }
+
+        if (q.isEmpty()) {
+            item {
+                Text("I TUOI FILE", color = Grey, fontSize = 11.sp)
+            }
+            items(files) { name ->
+                Text(
+                    "›  $name",
+                    color = White,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenFile(name) }
+                        .padding(vertical = 10.dp)
+                )
+            }
+        } else {
+            if (matchedSections.isNotEmpty()) {
+                item {
+                    Text("SEZIONI", color = Grey, fontSize = 11.sp)
+                }
+                items(matchedSections) { section ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onNavigate(section.page) }
+                            .padding(vertical = 10.dp)
+                    ) {
+                        Text("›  ${section.title}", color = White)
+                        Text(section.description, color = Grey, fontSize = 11.sp)
+                    }
                 }
             }
-        )
 
-        Spacer(Modifier.height(20.dp))
-
-        options.filter {
-            it.contains(query, ignoreCase = true)
-        }.forEach {
-            Text(
-                "›  $it",
-                color = White,
-                modifier = Modifier.padding(vertical = 10.dp)
-            )
+            if (q.length >= 2) {
+                item {
+                    Spacer(Modifier.height(10.dp))
+                    Text("FILE", color = Grey, fontSize = 11.sp)
+                }
+                if (hits.isEmpty()) {
+                    item {
+                        Text(
+                            "Nessun risultato nei file.",
+                            color = Grey,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(vertical = 10.dp)
+                        )
+                    }
+                }
+                items(hits) { hit ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenFile(hit.file) }
+                            .padding(vertical = 10.dp)
+                    ) {
+                        Text("›  ${hit.file}", color = White)
+                        Text(hit.detail, color = Grey, fontSize = 11.sp)
+                    }
+                }
+            } else {
+                item {
+                    Text(
+                        "Scrivi almeno 2 lettere per cercare nei file.",
+                        color = Grey,
+                        fontSize = 12.sp
+                    )
+                }
+            }
         }
     }
 }
+
+// ------------------------------------------------------------------ notifiche
 
 @Composable
 private fun AlertsPage(
@@ -376,62 +577,140 @@ private fun AlertsPage(
                 "LEGGI TUTTO",
                 color = White,
                 fontSize = 10.sp,
-                modifier = Modifier.clickable { onReadAll() }
+                modifier = Modifier
+                    .clickable { onReadAll() }
+                    .padding(6.dp)
             )
         }
 
         Spacer(Modifier.height(18.dp))
 
-        notices.forEach { notice ->
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp)
-                    .background(Panel, RoundedCornerShape(10.dp))
-                    .padding(15.dp)
-            ) {
-                Text(
-                    notice.title,
-                    color = if (notice.read) Grey else Red,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(notice.message, color = White, fontSize = 13.sp)
-                Text(
-                    if (notice.read) "LETTA" else "NUOVA",
-                    color = Grey,
-                    fontSize = 10.sp
-                )
+        if (notices.isEmpty()) {
+            Text("Nessuna notifica.", color = Grey, fontSize = 13.sp)
+        }
+
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(notices, key = { it.id }) { notice ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Panel, RoundedCornerShape(10.dp))
+                        .padding(15.dp)
+                ) {
+                    Text(
+                        notice.title,
+                        color = if (notice.read) Grey else Red,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(notice.message, color = White, fontSize = 13.sp)
+                    Text(
+                        (if (notice.read) "LETTA" else "NUOVA") + " · " + notice.time,
+                        color = Grey,
+                        fontSize = 10.sp
+                    )
+                }
             }
         }
     }
 }
 
+// ------------------------------------------------------------------ impostazioni
+
 @Composable
-private fun SettingsPage() {
-    var sound by remember { mutableStateOf(true) }
-    var vibration by remember { mutableStateOf(false) }
-    var darkMode by remember { mutableStateOf(true) }
+private fun SettingsPage(vm: AiViewModel, aiState: ModelState) {
+    val context = LocalContext.current
+    val aiProvider by vm.provider.collectAsState()
+    var blockNet by remember { mutableStateOf(Prefs.blockNet(context)) }
+    var showConsole by remember { mutableStateOf(Prefs.showConsole(context)) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    val canDeleteModel = aiState == ModelState.Ready ||
+        aiState == ModelState.Loaded ||
+        aiState is ModelState.Failed
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(18.dp)
     ) {
         Text("SETTINGS", color = Red, fontSize = 21.sp)
         Spacer(Modifier.height(18.dp))
 
-        SettingRow("Suoni", sound) { sound = it }
-        SettingRow("Vibrazione", vibration) { vibration = it }
-        SettingRow("Dark mode", darkMode) { darkMode = it }
+        Text("ASSISTENTE AI", color = Grey, fontSize = 11.sp)
+        Spacer(Modifier.height(8.dp))
+        Text("Servizio attivo: ${aiProvider.title}", color = White, fontSize = 13.sp)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Groq e Claude si collegano dal Code Room, scheda Assistente, con la tua chiave API. " +
+                "Il costo dell'uso è a carico del tuo account sul servizio scelto.",
+            color = Grey,
+            fontSize = 11.sp
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "Modello locale: ${ModelSpec.NAME} · ${modelLabel(aiState)}",
+            color = Grey,
+            fontSize = 12.sp
+        )
+        if (canDeleteModel) {
+            Text(
+                "ELIMINA MODELLO LOCALE (libera ${ModelSpec.SIZE_LABEL})",
+                color = Red,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clickable { confirmDelete = true }
+                    .padding(vertical = 10.dp)
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        Text("ANTEPRIMA HTML", color = Grey, fontSize = 11.sp)
+        SettingRow("Blocca la rete nell'anteprima", blockNet) {
+            blockNet = it
+            Prefs.setBlockNet(context, it)
+        }
+        SettingRow("Mostra la console", showConsole) {
+            showConsole = it
+            Prefs.setShowConsole(context, it)
+        }
 
         Spacer(Modifier.height(24.dp))
 
         Text("NEXUS TERMINAL", color = White)
-        Text("Versione 1.3.0", color = Grey, fontSize = 12.sp)
+        Text("Versione ${appVersion(context)}", color = Grey, fontSize = 12.sp)
         Text(
-            "Le preferenze sono temporanee in questa versione.",
+            "Le impostazioni sono salvate sul telefono.",
             color = Grey,
             fontSize = 11.sp
+        )
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            containerColor = Panel,
+            title = { Text("Eliminare il modello?", color = White) },
+            text = {
+                Text(
+                    "L'assistente locale non sarà disponibile finché non lo scarichi di nuovo.",
+                    color = Grey
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deleteModel()
+                    NoticeCenter.post("Modello eliminato", "Spazio liberato sul telefono.")
+                    confirmDelete = false
+                }) { Text("ELIMINA", color = Red) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text("ANNULLA", color = White)
+                }
+            }
         )
     }
 }
@@ -449,7 +728,13 @@ private fun SettingRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, color = White)
+        Text(
+            title,
+            color = White,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        )
         Switch(
             checked = checked,
             onCheckedChange = onChange,

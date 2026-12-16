@@ -162,6 +162,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 downloadBlocking { isActive }
                 _modelState.value = ModelState.Ready
+                NoticeCenter.post("Modello scaricato", "${ModelSpec.NAME} è pronto all'uso.")
                 loadModel()
             } catch (e: Exception) {
                 if (isActive) {
@@ -461,6 +462,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
                 settings.edit().putString("model_${p.name}", model).apply()
                 setCloud(p, CloudState.Connected(models, model))
                 setProvider(p)
+                NoticeCenter.post("${p.title} collegato", "Modello in uso: $model.")
             } catch (e: CloudException) {
                 setCloud(p, CloudState.Failed(e.message ?: "Errore del servizio"))
             } catch (e: Exception) {
