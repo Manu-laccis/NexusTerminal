@@ -162,6 +162,11 @@ private fun NexusApp() {
     val online = rememberOnline()
     val unread = notices.count { !it.read }
 
+    // Aprendo la schermata Notifiche il numeretto si azzera (anche per quelle arrivate mentre è aperta).
+    LaunchedEffect(page, notices) {
+        if (page == Page.ALERTS && notices.any { !it.read }) NoticeCenter.markAllRead()
+    }
+
     MaterialTheme {
         Scaffold(
             containerColor = Background,
@@ -589,6 +594,9 @@ private fun AlertsPage(
     notices: List<Notice>,
     onReadAll: () -> Unit
 ) {
+    // Quali notifiche erano nuove all'apertura: restano evidenziate in questa visita,
+    // mentre il numeretto sulla barra si azzera subito.
+    val newIds = remember { notices.filter { !it.read }.map { it.id }.toSet() }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -626,12 +634,12 @@ private fun AlertsPage(
                 ) {
                     Text(
                         notice.title,
-                        color = if (notice.read) Grey else Red,
+                        color = if (notice.id in newIds) Red else Grey,
                         fontWeight = FontWeight.Bold
                     )
                     Text(notice.message, color = White, fontSize = 13.sp)
                     Text(
-                        (if (notice.read) "LETTA" else "NUOVA") + " · " + notice.time,
+                        (if (notice.id in newIds) "NUOVA" else "LETTA") + " · " + notice.time,
                         color = Grey,
                         fontSize = 10.sp
                     )
