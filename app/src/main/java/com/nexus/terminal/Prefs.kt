@@ -9,6 +9,7 @@ object Prefs {
     private const val CONSOLE = "console_preview"
     private const val ACCENT = "accent_color"
     private const val ANIMATIONS = "animations"
+    private const val SNAKE_BEST = "snake_best"
 
     private fun sp(context: Context) =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -39,5 +40,12 @@ object Prefs {
 
     fun setAnimations(context: Context, value: Boolean) {
         sp(context).edit().putBoolean(ANIMATIONS, value).apply()
+    }
+
+    /** Record del mini game Snake. */
+    fun snakeBest(context: Context): Int = sp(context).getInt(SNAKE_BEST, 0)
+
+    fun setSnakeBest(context: Context, value: Int) {
+        sp(context).edit().putInt(SNAKE_BEST, value).apply()
     }
 }

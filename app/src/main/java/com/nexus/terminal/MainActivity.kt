@@ -52,6 +52,7 @@ private enum class Page(val label: String) {
     CODE("Code"),
     SEARCH("Search"),
     ALERTS("Alerts"),
+    GAME("Game"),
     SETTINGS("Settings")
 }
 
@@ -172,6 +173,8 @@ private fun NexusApp() {
     var page by remember { mutableStateOf(Page.HOME) }
     var openRequest by remember { mutableStateOf<String?>(null) }
     val aiViewModel: AiViewModel = viewModel()
+    // Il Snake sta qui, così uscendo dalla pagina la partita resta in pausa e non si perde.
+    val snakeGame = remember { SnakeGame() }
 
     val notices by NoticeCenter.items.collectAsState()
     val aiState by aiViewModel.modelState.collectAsState()
@@ -196,6 +199,7 @@ private fun NexusApp() {
                             Page.CODE -> Icons.Default.Build
                             Page.SEARCH -> Icons.Default.Search
                             Page.ALERTS -> Icons.Default.Notifications
+                            Page.GAME -> Icons.Default.PlayArrow
                             Page.SETTINGS -> Icons.Default.Settings
                         }
 
@@ -264,6 +268,8 @@ private fun NexusApp() {
                         notices = notices,
                         onReadAll = { NoticeCenter.markAllRead() }
                     )
+
+                    Page.GAME -> GamePage(snakeGame)
 
                     Page.SETTINGS -> SettingsPage(aiViewModel, aiState)
                 }
