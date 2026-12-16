@@ -40,9 +40,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -56,15 +58,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import android.annotation.SuppressLint
-import android.webkit.WebView
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
 
 private sealed interface RunUi {
     data object Running : RunUi
     data class Done(val ok: Boolean, val text: String, val ms: Long) : RunUi
-    data class Preview(val html: String) : RunUi
+    data class Preview(
+        val html: String,
+        val blockNet: Boolean,
+        val showConsole: Boolean
+    ) : RunUi
 }
 
 internal val EditorBg = Color(0xFF0D0D0D)
@@ -73,17 +80,22 @@ internal val Green = Color(0xFF55DD88)
 
 
 @Composable
-fun CodeRoomPage(vm: AiViewModel) {
+fun CodeRoomPage(
+    vm: AiViewModel,
+    openRequest: String? = null,
+    onOpenHandled: () -> Unit = {}
+) {
     val context = LocalContext.current
 
     var files by remember { mutableStateOf(CodeStore.list(context)) }
     var current by remember { mutableStateOf(files.first()) }
-    var text by remember { mutableStateOf(CodeStore.read(context, current)) }
+    var field by remember { mutableStateOf(TextFieldValue(CodeStore.read(context, current))) }
     var dirty by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
     var showNew by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
     var runUi by remember { mutableStateOf<RunUi?>(null) }
+    val previewLog = remember { mutableStateListOf<String>() }
 
     val aiState by vm.modelState.collectAsState()
     val aiProvider by vm.provider.collectAsState()
@@ -97,7 +109,7 @@ fun CodeRoomPage(vm: AiViewModel) {
 
     fun save() {
         if (dirty) {
-            CodeStore.write(context, current, text)
+            CodeStore.write(context, current, field.text)
             dirty = false
         }
     }
@@ -105,7 +117,7 @@ fun CodeRoomPage(vm: AiViewModel) {
     fun openFile(name: String) {
         save()
         current = name
-        text = CodeStore.read(context, name)
+        field = TextFieldValue(CodeStore.read(context, name))
         dirty = false
         runUi = null
     }
@@ -113,29 +125,60 @@ fun CodeRoomPage(vm: AiViewModel) {
     fun runCode() {
         save()
         val ext = current.substringAfterLast('.', "").lowercase()
+        val fileName = current
+        val code = field.text
+        previewLog.clear()
+
+        fun finished(r: RunResult) {
+            runUi = RunUi.Done(r.ok, r.output, r.ms)
+            if (!r.ok) {
+                NoticeCenter.post(
+                    "Errore in $fileName",
+                    r.output.lineSequence().firstOrNull { it.isNotBlank() } ?: "Esecuzione non riuscita"
+                )
+            }
+        }
+
         when (ext) {
             "js", "mjs" -> {
                 runUi = RunUi.Running
-                JsRun(context, text) { r ->
-                    runUi = RunUi.Done(r.ok, r.output, r.ms)
-                }.start()
+                JsRun(context, code) { r -> finished(r) }.start()
             }
 
             "py" -> {
                 runUi = RunUi.Running
-                runPython(context, text) { r ->
-                    runUi = RunUi.Done(r.ok, r.output, r.ms)
-                }
+                runPython(context, code) { r -> finished(r) }
             }
 
-            "html", "htm" -> runUi = RunUi.Preview(text)
+            "html", "htm" -> runUi = RunUi.Preview(
+                code,
+                Prefs.blockNet(context),
+                Prefs.showConsole(context)
+            )
+
+            "md", "markdown" -> runUi = RunUi.Preview(
+                Markdown.toHtml(code),
+                Prefs.blockNet(context),
+                false
+            )
+
+            "json" -> finished(JsonTools.format(code))
 
             else -> runUi = RunUi.Done(
                 false,
-                "I file .$ext non si possono ancora eseguire.\nSupportati: .py, .js e .html",
+                "I file .$ext non si possono ancora eseguire.\nSupportati: .py, .js, .html, .md e .json",
                 0
             )
         }
+    }
+
+    /** Inserisce testo nel punto del cursore; [back] sposta il cursore indietro di quei caratteri. */
+    fun insertText(piece: String, back: Int = 0) {
+        val start = minOf(field.selection.start, field.selection.end)
+        val end = maxOf(field.selection.start, field.selection.end)
+        val updated = field.text.replaceRange(start, end, piece)
+        field = TextFieldValue(updated, TextRange(start + piece.length - back))
+        dirty = true
     }
 
     fun askAiToFix(error: String) {
@@ -143,7 +186,7 @@ fun CodeRoomPage(vm: AiViewModel) {
             "Questo codice dà un errore. Spiegalo e scrivi la versione corretta.\n\nErrore:\n" +
                 error.take(500),
             current,
-            text
+            field.text
         )
         tab = 1
     }
@@ -153,10 +196,22 @@ fun CodeRoomPage(vm: AiViewModel) {
     }
 
     // Salvataggio automatico: parte 0,7 secondi dopo l'ultima modifica.
-    LaunchedEffect(text, current) {
+    LaunchedEffect(field.text, current) {
         if (dirty) {
             delay(700)
             save()
+        }
+    }
+
+    LaunchedEffect(openRequest) {
+        if (openRequest != null) {
+            val all = CodeStore.list(context)
+            if (openRequest in all) {
+                files = all
+                openFile(openRequest)
+                tab = 0
+            }
+            onOpenHandled()
         }
     }
 
@@ -262,10 +317,10 @@ fun CodeRoomPage(vm: AiViewModel) {
                         .padding(12.dp)
                 ) {
                     BasicTextField(
-                        value = text,
-                        onValueChange = {
-                            text = it
-                            dirty = true
+                        value = field,
+                        onValueChange = { v ->
+                            if (v.text != field.text) dirty = true
+                            field = v
                         },
                         textStyle = TextStyle(
                             color = White,
@@ -274,6 +329,9 @@ fun CodeRoomPage(vm: AiViewModel) {
                             lineHeight = 19.sp
                         ),
                         cursorBrush = SolidColor(Red),
+                        visualTransformation = remember(current) {
+                            CodeHighlighter(current.substringAfterLast('.', "").lowercase())
+                        },
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.None,
                             autoCorrectEnabled = false
@@ -284,9 +342,12 @@ fun CodeRoomPage(vm: AiViewModel) {
                     )
                 }
 
+                SymbolBar(onInsert = { piece, back -> insertText(piece, back) })
+
                 runUi?.let { ui ->
                     RunPanel(
                         ui = ui,
+                        previewLog = previewLog,
                         canAskAi = aiConnected && !aiBusy,
                         onAskAi = { error -> askAiToFix(error) },
                         onClose = { runUi = null }
@@ -298,9 +359,9 @@ fun CodeRoomPage(vm: AiViewModel) {
             AssistantTab(
                 vm = vm,
                 fileName = current,
-                code = text,
+                code = field.text,
                 onUseCode = { newCode ->
-                    text = newCode
+                    field = TextFieldValue(newCode)
                     dirty = true
                     tab = 0
                 }
@@ -318,7 +379,7 @@ fun CodeRoomPage(vm: AiViewModel) {
                     CodeStore.write(context, name, "")
                     files = CodeStore.list(context)
                     current = name
-                    text = ""
+                    field = TextFieldValue("")
                     dirty = false
                     runUi = null
                     showNew = false
@@ -338,7 +399,7 @@ fun CodeRoomPage(vm: AiViewModel) {
                     CodeStore.delete(context, current)
                     files = CodeStore.list(context)
                     current = files.first()
-                    text = CodeStore.read(context, current)
+                    field = TextFieldValue(CodeStore.read(context, current))
                     dirty = false
                     runUi = null
                     showDelete = false
@@ -353,15 +414,64 @@ fun CodeRoomPage(vm: AiViewModel) {
     }
 }
 
+/** Simboli difficili da scrivere sulla tastiera del telefono: un tocco li inserisce nel codice. */
+@Composable
+private fun SymbolBar(onInsert: (String, Int) -> Unit) {
+    // Il secondo valore sposta il cursore indietro, così le coppie lo lasciano al centro.
+    val keys = listOf(
+        "TAB" to Pair("  ", 0),
+        "{}" to Pair("{}", 1),
+        "()" to Pair("()", 1),
+        "[]" to Pair("[]", 1),
+        "\"\"" to Pair("\"\"", 1),
+        "''" to Pair("''", 1),
+        ";" to Pair(";", 0),
+        ":" to Pair(":", 0),
+        "=" to Pair("=", 0),
+        "<" to Pair("<", 0),
+        ">" to Pair(">", 0),
+        "/" to Pair("/", 0),
+        "#" to Pair("#", 0),
+        "_" to Pair("_", 0),
+        "+" to Pair("+", 0),
+        "-" to Pair("-", 0),
+        "*" to Pair("*", 0),
+        "&" to Pair("&", 0),
+        "|" to Pair("|", 0)
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        keys.forEach { (label, value) ->
+            Text(
+                label,
+                color = White,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .background(Panel, RoundedCornerShape(6.dp))
+                    .clickable { onInsert(value.first, value.second) }
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            )
+        }
+    }
+}
+
 /** Pannello sotto l'editor: mostra il risultato dell'esecuzione o l'anteprima HTML. */
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun RunPanel(
     ui: RunUi,
+    previewLog: SnapshotStateList<String>,
     canAskAi: Boolean,
     onAskAi: (String) -> Unit,
     onClose: () -> Unit
 ) {
+    var full by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -378,22 +488,35 @@ private fun RunPanel(
                 RunUi.Running -> "IN ESECUZIONE..."
                 is RunUi.Done ->
                     if (ui.ok) "✓ RISULTATO · ${ui.ms} ms" else "✖ ERRORE · ${ui.ms} ms"
-                is RunUi.Preview -> "ANTEPRIMA HTML"
+                is RunUi.Preview -> "ANTEPRIMA"
             }
             val titleColor = when (ui) {
                 is RunUi.Done -> if (ui.ok) Green else Red
                 else -> Grey
             }
             Text(title, color = titleColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Text(
-                "CHIUDI",
-                color = Grey,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .clickable { onClose() }
-                    .padding(4.dp)
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (ui is RunUi.Preview) {
+                    Text(
+                        "SCHERMO INTERO",
+                        color = White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clickable { full = true }
+                            .padding(4.dp)
+                    )
+                }
+                Text(
+                    "CHIUDI",
+                    color = Grey,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clickable { onClose() }
+                        .padding(4.dp)
+                )
+            }
         }
         Spacer(Modifier.height(8.dp))
 
@@ -429,32 +552,122 @@ private fun RunPanel(
                 }
             }
 
-            is RunUi.Preview -> AndroidView(
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.allowFileAccess = false
-                        settings.allowContentAccess = false
-                        setBackgroundColor(android.graphics.Color.WHITE)
+            is RunUi.Preview -> {
+                if (full) {
+                    Text(
+                        "Anteprima aperta a schermo intero.",
+                        color = Grey,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    PreviewView(
+                        html = ui.html,
+                        blockNet = ui.blockNet,
+                        lines = previewLog,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp)
+                    )
+                }
+
+                if (ui.blockNet) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Rete bloccata nell'anteprima (si cambia da Settings).",
+                        color = Grey,
+                        fontSize = 10.sp
+                    )
+                }
+
+                if (ui.showConsole && previewLog.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    ConsoleView(previewLog)
+                }
+
+                if (full) {
+                    Dialog(
+                        onDismissRequest = { full = false },
+                        properties = DialogProperties(usePlatformDefaultWidth = false)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Background)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Panel)
+                                    .padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "ANTEPRIMA",
+                                    color = Grey,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    "CHIUDI",
+                                    color = Red,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clickable { full = false }
+                                        .padding(4.dp)
+                                )
+                            }
+                            PreviewView(
+                                html = ui.html,
+                                blockNet = ui.blockNet,
+                                lines = previewLog,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            )
+                            if (ui.showConsole && previewLog.isNotEmpty()) {
+                                Box(modifier = Modifier.padding(12.dp)) {
+                                    ConsoleView(previewLog)
+                                }
+                            }
+                        }
                     }
-                },
-                update = { web ->
-                    // Ricarica solo se l'HTML è cambiato, non a ogni ricomposizione.
-                    if (web.tag != ui.html) {
-                        web.tag = ui.html
-                        web.loadDataWithBaseURL(
-                            "https://nexus.local/",
-                            ui.html,
-                            "text/html",
-                            "utf-8",
-                            null
-                        )
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(260.dp)
-            )
+                }
+            }
+        }
+    }
+}
+
+/** Console dell'anteprima HTML: console.log, avvisi ed errori della pagina. */
+@Composable
+private fun ConsoleView(lines: List<String>) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(EditorBg, RoundedCornerShape(8.dp))
+            .padding(10.dp)
+    ) {
+        Text("CONSOLE", color = Grey, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 110.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            lines.forEach { line ->
+                Text(
+                    line,
+                    color = when {
+                        line.startsWith("✖") -> Color(0xFFFF8A8A)
+                        line.startsWith("⚠") -> Color(0xFFFFB86B)
+                        else -> White
+                    },
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+            }
         }
     }
 }

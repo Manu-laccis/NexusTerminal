@@ -10,6 +10,9 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
 
 /** Esegue codice Python (Chaquopy) con accesso a internet. Il risultato torna sul thread principale. */
 fun runPython(context: Context, code: String, onDone: (RunResult) -> Unit) {
@@ -230,5 +233,27 @@ var __off = __LINEOFF__;
 })();
 </script></head><body>
 """
+    }
+}
+
+/** Controlla e formatta un testo JSON. */
+object JsonTools {
+    fun format(text: String): RunResult {
+        val start = System.currentTimeMillis()
+        return try {
+            val tokener = JSONTokener(text)
+            val value = tokener.nextValue()
+            if (tokener.nextClean() != '\u0000') {
+                throw IllegalArgumentException("testo in più dopo il valore JSON")
+            }
+            val pretty = when (value) {
+                is JSONObject -> value.toString(2)
+                is JSONArray -> value.toString(2)
+                else -> value.toString()
+            }
+            RunResult(true, "JSON valido\n\n$pretty", System.currentTimeMillis() - start)
+        } catch (e: Exception) {
+            RunResult(false, "JSON non valido: ${e.message}", System.currentTimeMillis() - start)
+        }
     }
 }
