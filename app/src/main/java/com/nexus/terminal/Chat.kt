@@ -40,8 +40,11 @@ object Chat {
 
     const val SYSTEM =
         "Sei Nexus, un assistente di programmazione. " +
-            "Rispondi in italiano, in modo breve e preciso. " +
-            "Scrivi il codice dentro blocchi ``` con il nome del linguaggio."
+            "Rispondi in italiano, in modo breve e preciso, con frasi normali. " +
+            "Se la domanda non chiede codice (saluti, spiegazioni, domande generali), " +
+            "rispondi solo con testo e non scrivere codice. " +
+            "Quando serve del codice, spiega in una frase e poi scrivilo " +
+            "dentro un blocco ``` con il nome del linguaggio."
 
     /**
      * Ripulisce una chiave incollata: spazi, a capo, virgolette, prefisso "Bearer"
