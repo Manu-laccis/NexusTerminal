@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -96,8 +98,11 @@ private val GLYPHS = "01<>{}/;=+*#$%&?ﾊﾐﾋｰｳｼﾅﾓﾆｻﾜﾂｵﾘ
  * Si ferma da sola quando l'app non è visibile.
  */
 @Composable
-internal fun CodeRain(modifier: Modifier = Modifier) {
-    val color = Red
+internal fun CodeRain(
+    modifier: Modifier = Modifier,
+    color: Color = Red,
+    strength: Float = 1f
+) {
     val cell = with(LocalDensity.current) { 16.dp.toPx() }
     var frame by remember { mutableIntStateOf(0) }
     val maxCols = 48
@@ -135,7 +140,8 @@ internal fun CodeRain(modifier: Modifier = Modifier) {
                     val row = headRow - t
                     if (row < 0 || row >= rows) continue
                     val fade = 1f - t / tail.toFloat()
-                    paint.color = color.copy(alpha = (if (t == 0) 0.40f else 0.20f) * fade).toArgb()
+                    val alpha = ((if (t == 0) 0.40f else 0.20f) * strength * fade).coerceIn(0f, 1f)
+                    paint.color = color.copy(alpha = alpha).toArgb()
                     val g = GLYPHS[(col * 7 + row * 13 + f / 4) % GLYPHS.size]
                     canvas.nativeCanvas.drawText(g, col * cell, (row + 1) * cell, paint)
                 }
@@ -144,24 +150,32 @@ internal fun CodeRain(modifier: Modifier = Modifier) {
     }
 }
 
-/** Schermata d'avvio in stile terminale. Un tocco la salta. */
+/** Verde classico della pioggia "Matrix" della schermata di benvenuto. */
+private val MatrixGreen = Color(0xFF00FF66)
+
+/** Schermata di benvenuto: pioggia di codice Matrix, logo NEXUS e righe da terminale. Un tocco la salta. */
 @Composable
 internal fun BootScreen(version: String, onDone: () -> Unit) {
-    val lines = remember(version) {
+    val lines = remember {
         listOf(
-            "NEXUS TERMINAL v$version",
             "> avvio del sistema...",
             "> controllo rete ............ OK",
             "> moduli di codice .......... OK",
             "> assistente AI ............. OK",
-            "> sistema pronto"
+            "> benvenuto"
         )
     }
+    var logo by remember { mutableStateOf("") }
     var shown by remember { mutableStateOf(listOf<String>()) }
     var typing by remember { mutableStateOf("") }
     val blink = rememberBlink(true)
 
     LaunchedEffect(Unit) {
+        for (ch in "NEXUS") {
+            logo += ch
+            kotlinx.coroutines.delay(110)
+        }
+        kotlinx.coroutines.delay(250)
         for (line in lines) {
             typing = ""
             for (ch in line) {
@@ -172,7 +186,7 @@ internal fun BootScreen(version: String, onDone: () -> Unit) {
             typing = ""
             kotlinx.coroutines.delay(90)
         }
-        kotlinx.coroutines.delay(400)
+        kotlinx.coroutines.delay(500)
         onDone()
     }
 
@@ -182,33 +196,56 @@ internal fun BootScreen(version: String, onDone: () -> Unit) {
                 .fillMaxSize()
                 .background(Background)
                 .pointerInput(Unit) { detectTapGestures { onDone() } }
-                .padding(24.dp)
         ) {
+            CodeRain(Modifier.fillMaxSize(), color = MatrixGreen, strength = 2.2f)
+
             Column(
-                modifier = Modifier.align(Alignment.CenterStart),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .background(Background.copy(alpha = 0.72f))
+                    .padding(horizontal = 28.dp, vertical = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                shown.forEachIndexed { i, line ->
-                    Text(
-                        line,
-                        color = if (i == 0) Red else White,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = if (i == 0) 18.sp else 13.sp,
-                        fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal
-                    )
-                }
                 Text(
-                    typing + if (blink) "█" else " ",
+                    logo + if (blink && shown.isEmpty() && typing.isEmpty()) "█" else "",
                     color = Red,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 13.sp
+                    fontSize = 44.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 6.sp
                 )
+                Text(
+                    "COMMAND CENTER · v$version",
+                    color = Grey,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                shown.forEach { line ->
+                    Text(
+                        line,
+                        color = White,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.sp
+                    )
+                }
+                if (logo.length == 5) {
+                    Text(
+                        typing + if (blink) "█" else " ",
+                        color = MatrixGreen,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.sp
+                    )
+                }
             }
+
             Text(
                 "tocca per saltare",
                 color = Grey,
                 fontSize = 10.sp,
-                modifier = Modifier.align(Alignment.BottomCenter)
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 24.dp)
             )
         }
     }
