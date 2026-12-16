@@ -11,6 +11,34 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 
+/** Esegue codice Python (Chaquopy) con accesso a internet. Il risultato torna sul thread principale. */
+fun runPython(context: Context, code: String, onDone: (RunResult) -> Unit) {
+    val appContext = context.applicationContext
+    val main = Handler(Looper.getMainLooper())
+    Thread {
+        val start = System.currentTimeMillis()
+        val result = try {
+            if (!com.chaquo.python.Python.isStarted()) {
+                com.chaquo.python.Python.start(
+                    com.chaquo.python.android.AndroidPlatform(appContext)
+                )
+            }
+            val res = com.chaquo.python.Python.getInstance()
+                .getModule("runner")
+                .callAttr("run", code, 20)
+                .asList()
+            RunResult(
+                res[0].toBoolean(),
+                res[1].toString().trimEnd(),
+                System.currentTimeMillis() - start
+            )
+        } catch (e: Throwable) {
+            RunResult(false, "Errore del motore Python: ${e.message}", System.currentTimeMillis() - start)
+        }
+        main.post { onDone(result) }
+    }.start()
+}
+
 data class RunResult(val ok: Boolean, val output: String, val ms: Long)
 
 private const val MAX_OUTPUT = 30_000

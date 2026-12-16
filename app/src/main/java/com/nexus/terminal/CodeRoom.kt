@@ -115,11 +115,18 @@ fun CodeRoomPage(vm: AiViewModel) {
                 }.start()
             }
 
+            "py" -> {
+                runUi = RunUi.Running
+                runPython(context, text) { r ->
+                    runUi = RunUi.Done(r.ok, r.output, r.ms)
+                }
+            }
+
             "html", "htm" -> runUi = RunUi.Preview(text)
 
             else -> runUi = RunUi.Done(
                 false,
-                "I file .$ext non si possono ancora eseguire.\nSupportati: .js e .html",
+                "I file .$ext non si possono ancora eseguire.\nSupportati: .py, .js e .html",
                 0
             )
         }
