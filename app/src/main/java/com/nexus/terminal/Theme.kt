@@ -22,7 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -94,8 +95,10 @@ internal fun rememberBlink(enabled: Boolean): Boolean {
 private val GLYPHS = "01<>{}/;=+*#$%&?ﾊﾐﾋｰｳｼﾅﾓﾆｻﾜﾂｵﾘｱ".map { it.toString() }.toTypedArray()
 
 /**
- * Pioggia di codice leggera nello sfondo: poche colonne, pochi fotogrammi al secondo.
- * Si ferma da sola quando l'app non è visibile.
+ * Pioggia di codice: le scie scendono in modo continuo (non a scatti), con la testa più luminosa
+ * e la coda che sfuma. Il movimento segue il tempo reale, quindi resta fluido anche se qualche
+ * fotogramma salta. Disegna al massimo 30 volte al secondo per non pesare sui telefoni vecchi e
+ * si ferma da sola quando l'app non è visibile.
  */
 @Composable
 internal fun CodeRain(
@@ -104,46 +107,60 @@ internal fun CodeRain(
     strength: Float = 1f
 ) {
     val cell = with(LocalDensity.current) { 16.dp.toPx() }
-    var frame by remember { mutableIntStateOf(0) }
+    var nowNanos by remember { mutableLongStateOf(0L) }
     val maxCols = 48
-    val heads = remember { FloatArray(maxCols) { (it * 37 % 23).toFloat() } }
-    val speeds = remember { FloatArray(maxCols) { 0.18f + (it * 13 % 7) * 0.05f } }
+    val tail = 14
+    // Posizione (in righe) della testa di ogni colonna e velocità in righe al secondo.
+    val heads = remember { FloatArray(maxCols) { (it * 37 % 29).toFloat() } }
+    val speeds = remember { FloatArray(maxCols) { 6f + (it * 13 % 7) * 1.3f } }
     val paint = remember {
         android.graphics.Paint().apply {
             typeface = android.graphics.Typeface.MONOSPACE
             isAntiAlias = true
         }
     }
+    val headColor = remember(color) { lerp(color, Color.White, 0.55f) }
 
     LaunchedEffect(Unit) {
         var last = 0L
         while (true) {
             val now = withFrameNanos { it }
-            if (now - last >= 70_000_000L) {
+            if (last == 0L) last = now
+            val elapsed = now - last
+            if (elapsed >= 33_000_000L) {
+                // Dopo una pausa il tempo trascorso può essere lungo: si limita per non far saltare le scie.
+                val dt = minOf(elapsed, 100_000_000L) / 1_000_000_000f
                 last = now
-                for (i in heads.indices) heads[i] += speeds[i]
-                frame++
+                for (i in heads.indices) heads[i] += speeds[i] * dt
+                nowNanos = now
             }
         }
     }
 
     Canvas(modifier) {
-        val f = frame
+        val t0 = nowNanos
+        val ms = t0 / 1_000_000L
         val cols = (size.width / cell).toInt().coerceIn(1, maxCols)
         val rows = (size.height / cell).toInt() + 1
-        val tail = 12
         paint.textSize = cell * 0.9f
         drawIntoCanvas { canvas ->
             for (col in 0 until cols) {
-                val headRow = heads[col].toInt() % (rows + tail)
+                val period = (rows + tail + (col * 5 % 9)).toFloat()
+                val head = heads[col] % period
+                val headRow = kotlin.math.floor(head).toInt()
                 for (t in 0 until tail) {
+                    val rowPos = head - t
+                    if (rowPos < -1f || rowPos > rows) continue
                     val row = headRow - t
-                    if (row < 0 || row >= rows) continue
                     val fade = 1f - t / tail.toFloat()
-                    val alpha = ((if (t == 0) 0.40f else 0.20f) * strength * fade).coerceIn(0f, 1f)
-                    paint.color = color.copy(alpha = alpha).toArgb()
-                    val g = GLYPHS[(col * 7 + row * 13 + f / 4) % GLYPHS.size]
-                    canvas.nativeCanvas.drawText(g, col * cell, (row + 1) * cell, paint)
+                    val isHead = t == 0
+                    val alpha = (if (isHead) 0.5f else 0.24f * fade * fade) * strength
+                    paint.color = (if (isHead) headColor else color)
+                        .copy(alpha = alpha.coerceIn(0f, 1f)).toArgb()
+                    // La testa cambia lettera in fretta, la coda lentamente: effetto "codice che scorre".
+                    val change = if (isHead) ms / 90 else ms / 700
+                    val g = GLYPHS[Math.floorMod(col * 7 + row * 13 + change.toInt(), GLYPHS.size)]
+                    canvas.nativeCanvas.drawText(g, col * cell, (rowPos.toFloat() + 1f) * cell, paint)
                 }
             }
         }
