@@ -397,7 +397,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
                 val id = llamaId
                 if (engine == null || id == null) throw IllegalStateException("modello non caricato")
                 // Il codice resta insieme alla domanda: il modello piccolo risponde meglio così.
-                val prompt = Chat.chatMl(_model.value.system, Chat.toWire(history), ModelSpec.HISTORY_CHARS)
+                val prompt = Chat.chatMl(_model.value.system, Chat.toWire(history), _model.value.historyChars)
                 val withCode = history.lastOrNull()?.context != null
                 val params = mapOf<String, Any>(
                     "prompt" to prompt,

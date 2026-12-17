@@ -25,7 +25,9 @@ data class LocalModel(
     /** Penalità sulle parole ripetute nelle risposte a parole: più alta per i modelli che si incantano. */
     val repeatPenalty: Double = 1.1,
     /** Connessioni in parallelo per il download: più alte per i file grandi. */
-    val parts: Int = 4
+    val parts: Int = 4,
+    /** Quanta conversazione precedente (in caratteri) rimandare al modello a ogni domanda. */
+    val historyChars: Int = ModelSpec.HISTORY_CHARS
 )
 
 object ModelCatalog {
@@ -48,7 +50,11 @@ object ModelCatalog {
         system = "Sei Nexus, un compagno simpatico per chiacchierare. " +
             "Rispondi sempre in italiano, in modo breve e naturale, con una o due frasi. " +
             "Rispondi a quello che ti chiede l'utente e non ripetere le stesse parole.",
-        textTemperature = 0.7
+        // Un modello così piccolo tende a ricopiare le sue risposte precedenti: si rimanda poca
+        // cronologia e si penalizzano di più le ripetizioni.
+        textTemperature = 0.8,
+        repeatPenalty = 1.2,
+        historyChars = 350
     )
 
     val coder = LocalModel(

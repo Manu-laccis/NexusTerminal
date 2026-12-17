@@ -36,6 +36,7 @@ class ModelCatalogTest {
             assertTrue(m.file.endsWith(".gguf"))
             assertTrue(m.minValidBytes in 1 until m.sizeBytes)
             assertTrue(m.parts in 1..8)
+            assertTrue(m.historyChars in 100..3000)
             assertTrue(m.repeatPenalty in 1.0..1.5)
             assertTrue(m.textTemperature in 0.0..1.0)
         }
