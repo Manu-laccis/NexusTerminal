@@ -709,7 +709,7 @@ private fun splitBlocks(text: String): List<Pair<Boolean, String>> {
             val code = part.substringAfter('\n', "").trimEnd()
             if (code.isNotEmpty()) result.add(true to code)
         } else {
-            val prose = part.trim()
+            val prose = TextGuard.plainProse(part).trim()
             if (prose.isNotEmpty()) result.add(false to prose)
         }
     }

@@ -114,7 +114,7 @@ object Chat {
 
     fun codeBlock(fileName: String, code: String, limit: Int): String {
         val cut = code.length > limit
-        return "File: $fileName\n```\n${code.take(limit)}\n```" +
+        return "File aperto nell'editor (usalo solo se la domanda lo riguarda): $fileName\n```\n${code.take(limit)}\n```" +
             if (cut) "\n(file troncato: mostrati i primi $limit caratteri)" else ""
     }
 
@@ -261,5 +261,48 @@ object Chat {
 
         is ConnectException -> "Impossibile collegarsi al server. Controlla la rete."
         else -> "Errore di rete: ${e.message ?: e.javaClass.simpleName}"
+    }
+}
+
+
+/**
+ * Controlli sul testo che arriva dai modelli locali piccoli: a volte passano al cinese o si
+ * incantano ripetendo la stessa frase. Qui si riconosce e si taglia.
+ */
+object TextGuard {
+    data class Result(val text: String, val stop: Boolean)
+
+    private fun isCjk(c: Char): Boolean {
+        val code = c.code
+        return code in 0x3040..0x30FF || code in 0x3400..0x4DBF ||
+            code in 0x4E00..0x9FFF || code in 0xAC00..0xD7AF
+    }
+
+    /** Taglia al primo carattere cinese/giapponese/coreano e alla prima ripetizione evidente. */
+    fun guard(text: String): Result {
+        val cjk = text.indexOfFirst { isCjk(it) }
+        if (cjk >= 0) return Result(text.substring(0, cjk).trimEnd(), true)
+
+        if (text.length >= 80) {
+            val tail = text.takeLast(24)
+            if (tail.trim().length >= 16) {
+                val first = text.indexOf(tail)
+                val second = if (first >= 0) text.indexOf(tail, first + 1) else -1
+                val third = if (second >= 0) text.indexOf(tail, second + 1) else -1
+                if (third >= 0) return Result(text.substring(0, second).trimEnd(), true)
+            }
+        }
+        return Result(text, false)
+    }
+
+    /** Toglie i segni Markdown che nelle risposte a parole si vedrebbero come simboli (**, ###, `). */
+    fun plainProse(text: String): String {
+        var t = text
+        t = t.replace(Regex("\\*\\*(.+?)\\*\\*"), "$1")
+        t = t.replace(Regex("__(.+?)__"), "$1")
+        t = t.replace(Regex("(?m)^\\s{0,3}#{1,6}\\s+"), "")
+        t = t.replace(Regex("(?m)^(\\s*)[*-]\\s+"), "$1• ")
+        t = t.replace(Regex("`([^`\\n]+)`"), "$1")
+        return t
     }
 }

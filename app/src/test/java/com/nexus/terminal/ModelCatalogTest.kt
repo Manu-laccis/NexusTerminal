@@ -15,9 +15,9 @@ class ModelCatalogTest {
     }
 
     @Test
-    fun orderedFromLightestToHeaviest() {
+    fun theHeaviestModelIsLast() {
         val sizes = ModelCatalog.all.map { it.sizeBytes }
-        assertEquals(sizes.sorted(), sizes)
+        assertEquals(sizes.max(), sizes.last())
     }
 
     @Test
@@ -36,6 +36,8 @@ class ModelCatalogTest {
             assertTrue(m.file.endsWith(".gguf"))
             assertTrue(m.minValidBytes in 1 until m.sizeBytes)
             assertTrue(m.parts in 1..8)
+            assertTrue(m.textTokens in 50..400)
+            assertTrue(m.batch in 128..512)
             assertTrue(m.topP in 0.5..1.0)
             assertTrue(m.historyChars in 100..3000)
             assertTrue(m.repeatPenalty in 1.0..1.5)

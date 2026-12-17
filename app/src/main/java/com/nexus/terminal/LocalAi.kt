@@ -356,7 +356,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
             "use_mlock" to false,
             "n_ctx" to ModelSpec.CONTEXT,
             "embedding" to false,
-            "n_batch" to 512,
+            "n_batch" to _model.value.batch,
             // Si usano i core veloci (2-4): sui telefoni con core lenti e veloci, mettere al lavoro
             // anche quelli lenti rallenta tutto, perché i thread aspettano il più lento.
             "n_threads" to fastCores(),
@@ -380,12 +380,13 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
         val p = _provider.value
 
         val limit = if (p == Provider.LOCAL) ModelSpec.CODE_CHARS else CLOUD_CODE_CHARS
-        val context = if (!code.isNullOrBlank()) Chat.codeBlock(fileName, code, limit) else null
+        val context = if (!code.isNullOrBlank() && !CodeStore.isSample(code)) Chat.codeBlock(fileName, code, limit) else null
 
         val history = _messages.value + ChatMsg(true, clean, context)
         _messages.value = history + ChatMsg(false, "")
         _busy.value = true
         synchronized(bufLock) { pending.setLength(0) }
+        guardStopped = false
 
         if (p == Provider.LOCAL) generateLocal(history) else generateCloud(p, history)
     }
@@ -403,7 +404,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
                     "prompt" to prompt,
                     "emit_partial_completion" to true,
                     // Risposte brevi e prevedibili: meno token da generare, quindi più veloce.
-                    "n_predict" to (if (withCode) ModelSpec.MAX_NEW_TOKENS else ModelSpec.TEXT_NEW_TOKENS),
+                    "n_predict" to (if (withCode) ModelSpec.MAX_NEW_TOKENS else _model.value.textTokens),
                     // Con il codice: risposte precise e poca ripetizione forzata (nel codice le ripetizioni
                     // sono normali). A parole: un po' più di varietà, secondo il modello.
                     "temperature" to (if (withCode) 0.2 else _model.value.textTemperature),
@@ -549,8 +550,12 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------ testo in arrivo
 
+    /** Vero dopo che il controllo del testo ha fermato la risposta (cinese o ripetizioni). */
+    @Volatile
+    private var guardStopped = false
+
     private fun onToken(piece: String) {
-        if (warming) return
+        if (warming || guardStopped) return
         synchronized(bufLock) {
             pending.append(piece)
             if (SystemClock.uptimeMillis() - lastFlush >= 60) flushLocked()
@@ -571,7 +576,32 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
             if (last == null || last.fromUser) {
                 list
             } else {
-                list.dropLast(1) + last.copy(text = clean(last.text + piece))
+                val joined = clean(last.text + piece)
+                if (_provider.value == Provider.LOCAL) {
+                    val g = TextGuard.guard(joined)
+                    if (g.stop) {
+                        guardStopped = true
+                        stopLocalGeneration()
+                        list.dropLast(1) + last.copy(text = g.text)
+                    } else {
+                        list.dropLast(1) + last.copy(text = joined)
+                    }
+                } else {
+                    list.dropLast(1) + last.copy(text = joined)
+                }
+            }
+        }
+    }
+
+    private fun stopLocalGeneration() {
+        val engine = llama
+        val id = llamaId
+        if (engine != null && id != null) {
+            ioScope.launch {
+                try {
+                    engine.stopCompletion(id)
+                } catch (_: Throwable) {
+                }
             }
         }
     }
@@ -617,6 +647,9 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
 /** File di codice salvati nella memoria privata dell'app. */
 object CodeStore {
     private const val SAMPLE = "print(\"Ciao da Nexus Terminal\")\n"
+
+    /** Il file di esempio creato dall'app: non è codice dell'utente, quindi non va dato all'AI. */
+    fun isSample(code: String): Boolean = code.trim() == SAMPLE.trim()
 
     private fun dir(context: Context): File =
         File(context.filesDir, "code").apply { mkdirs() }
