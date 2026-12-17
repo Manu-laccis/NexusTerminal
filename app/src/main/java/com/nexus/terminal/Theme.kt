@@ -170,6 +170,9 @@ internal fun CodeRain(
 /** Verde classico della pioggia "Matrix" della schermata di benvenuto. */
 private val MatrixGreen = Color(0xFF00FF66)
 
+/** Durata minima della schermata di benvenuto, in millisecondi. */
+private const val BOOT_MIN_MS = 5000L
+
 /** Schermata di benvenuto: pioggia di codice Matrix, logo NEXUS e righe da terminale. Un tocco la salta. */
 @Composable
 internal fun BootScreen(version: String, onDone: () -> Unit) {
@@ -188,6 +191,7 @@ internal fun BootScreen(version: String, onDone: () -> Unit) {
     val blink = rememberBlink(true)
 
     LaunchedEffect(Unit) {
+        val start = System.currentTimeMillis()
         for (ch in "NEXUS") {
             logo += ch
             kotlinx.coroutines.delay(110)
@@ -203,7 +207,9 @@ internal fun BootScreen(version: String, onDone: () -> Unit) {
             typing = ""
             kotlinx.coroutines.delay(90)
         }
-        kotlinx.coroutines.delay(500)
+        // La schermata resta almeno 5 secondi (un tocco la salta comunque).
+        val left = BOOT_MIN_MS - (System.currentTimeMillis() - start)
+        kotlinx.coroutines.delay(maxOf(500L, left))
         onDone()
     }
 
