@@ -74,9 +74,9 @@ object ModelCatalog {
         file = "Qwen2.5-1.5B-Instruct-abliterated.Q4_K_S.gguf",
         url = "https://huggingface.co/mradermacher/Qwen2.5-1.5B-Instruct-abliterated-GGUF/resolve/main/" +
             "Qwen2.5-1.5B-Instruct-abliterated.Q4_K_S.gguf",
-        sizeLabel = "circa 1 GB",
-        sizeBytes = 1_050_000_000L,
-        minValidBytes = 800_000_000L,
+        sizeLabel = "circa 940 MB",
+        sizeBytes = 940_000_000L,
+        minValidBytes = 850_000_000L,
         about = "Il più potente ma anche il più pesante: sui telefoni vecchi può essere lento. " +
             "Versione modificata da terzi che non rifiuta le richieste: l'uso è a tua responsabilità.",
         textTemperature = 0.5,
