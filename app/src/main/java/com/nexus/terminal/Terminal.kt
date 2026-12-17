@@ -1,7 +1,6 @@
 package com.nexus.terminal
 
 import android.content.Context
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -318,12 +317,6 @@ class TerminalSession(private val app: Context) {
         synchronized(lock) {
             val p = process ?: return
             process = null
-            try {
-                if (Build.VERSION.SDK_INT >= 33) {
-                    p.toHandle().descendants().forEach { it.destroyForcibly() }
-                }
-            } catch (_: Throwable) {
-            }
             p.destroyForcibly()
             waiting.set(0)
             _busy.value = false
