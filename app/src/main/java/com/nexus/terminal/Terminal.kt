@@ -119,14 +119,17 @@ class OutputFilter {
             pos = m.range.last + 1
         }
         var rest = s.substring(pos)
-        val lt = rest.lastIndexOf('<')
-        if (lt >= 0) {
-            val tail = rest.substring(lt)
+        // Se in fondo c'è l'inizio di una riga speciale ancora incompleta, la si tiene da parte.
+        var i = rest.indexOf('<', maxOf(0, rest.length - 300))
+        while (i >= 0) {
+            val tail = rest.substring(i)
             val maybeMarker = "<<NX:".startsWith(tail) || tail.startsWith("<<NX:")
-            if (tail.length <= 300 && !tail.contains(">>") && maybeMarker) {
+            if (maybeMarker && !tail.contains(">>")) {
                 carry = tail
-                rest = rest.substring(0, lt)
+                rest = rest.substring(0, i)
+                break
             }
+            i = rest.indexOf('<', i + 1)
         }
         sb.append(rest)
         return Out(sb.toString(), events)
