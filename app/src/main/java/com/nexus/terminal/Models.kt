@@ -26,6 +26,10 @@ data class LocalModel(
     val repeatPenalty: Double = 1.1,
     /** Selezione delle parole più probabili nelle risposte a parole (Qwen consiglia 0,8). */
     val topP: Double = 0.9,
+    /** Massimo di parole (token) nelle risposte senza codice: più basso per chi deve rispondere in breve. */
+    val textTokens: Int = ModelSpec.TEXT_NEW_TOKENS,
+    /** Quanti token elabora in un colpo il motore: più basso = meno memoria di picco sui modelli grandi. */
+    val batch: Int = 512,
     /** Connessioni in parallelo per il download: più alte per i file grandi. */
     val parts: Int = 4,
     /** Quanta conversazione precedente (in caratteri) rimandare al modello a ogni domanda. */
@@ -58,6 +62,8 @@ object ModelCatalog {
         textTemperature = 0.7,
         repeatPenalty = 1.05,
         topP = 0.8,
+        // Deve rispondere in una o due frasi: 120 token bastano e non si perde tempo se divaga.
+        textTokens = 120,
         historyChars = 600
     )
 
@@ -97,6 +103,8 @@ object ModelCatalog {
         textTemperature = 0.7,
         repeatPenalty = 1.05,
         topP = 0.8,
+        // Il modello da 1,2 GB è il più pesante: lotti più piccoli, meno memoria di picco.
+        batch = 256,
         parts = 6
     )
 

@@ -356,7 +356,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
             "use_mlock" to false,
             "n_ctx" to ModelSpec.CONTEXT,
             "embedding" to false,
-            "n_batch" to 512,
+            "n_batch" to _model.value.batch,
             // Si usano i core veloci (2-4): sui telefoni con core lenti e veloci, mettere al lavoro
             // anche quelli lenti rallenta tutto, perché i thread aspettano il più lento.
             "n_threads" to fastCores(),
@@ -403,7 +403,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
                     "prompt" to prompt,
                     "emit_partial_completion" to true,
                     // Risposte brevi e prevedibili: meno token da generare, quindi più veloce.
-                    "n_predict" to (if (withCode) ModelSpec.MAX_NEW_TOKENS else ModelSpec.TEXT_NEW_TOKENS),
+                    "n_predict" to (if (withCode) ModelSpec.MAX_NEW_TOKENS else _model.value.textTokens),
                     // Con il codice: risposte precise e poca ripetizione forzata (nel codice le ripetizioni
                     // sono normali). A parole: un po' più di varietà, secondo il modello.
                     "temperature" to (if (withCode) 0.2 else _model.value.textTemperature),
