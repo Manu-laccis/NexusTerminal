@@ -24,6 +24,8 @@ data class LocalModel(
     val textTemperature: Double = 0.5,
     /** Penalità sulle parole ripetute nelle risposte a parole: più alta per i modelli che si incantano. */
     val repeatPenalty: Double = 1.1,
+    /** Selezione delle parole più probabili nelle risposte a parole (Qwen consiglia 0,8). */
+    val topP: Double = 0.9,
     /** Connessioni in parallelo per il download: più alte per i file grandi. */
     val parts: Int = 4,
     /** Quanta conversazione precedente (in caratteri) rimandare al modello a ogni domanda. */
@@ -47,14 +49,14 @@ object ModelCatalog {
         minValidBytes = 380_000_000L,
         about = "Leggero e veloce, per chiacchierare e scherzare. Capisce bene l'italiano, " +
             "ma non è specializzato sul codice.",
-        system = "Sei Nexus, un compagno simpatico per chiacchierare. " +
-            "Rispondi sempre in italiano, in modo breve e naturale, con una o due frasi. " +
-            "Rispondi a quello che ti chiede l'utente e non ripetere le stesse parole.",
-        // Un modello così piccolo tende a ricopiare le sue risposte precedenti: si rimanda poca
-        // cronologia e si penalizzano di più le ripetizioni.
-        textTemperature = 0.8,
-        repeatPenalty = 1.2,
-        historyChars = 350
+        // Istruzioni in inglese: i modelli Qwen le seguono meglio. Valori di campionamento vicini
+        // a quelli consigliati da Qwen (temperatura 0,7, top_p 0,8, ripetizioni 1,05).
+        system = "You are Nexus, a friendly assistant. Always reply in Italian, in one or two " +
+            "short, natural sentences, and answer what the user says.",
+        textTemperature = 0.7,
+        repeatPenalty = 1.05,
+        topP = 0.8,
+        historyChars = 600
     )
 
     val coder = LocalModel(
@@ -84,7 +86,13 @@ object ModelCatalog {
         minValidBytes = 850_000_000L,
         about = "Il più potente ma anche il più pesante: sui telefoni vecchi può essere lento. " +
             "Versione modificata da terzi che non rifiuta le richieste: l'uso è a tua responsabilità.",
-        textTemperature = 0.5,
+        system = "You are Nexus, a helpful assistant and programming expert. " +
+            "Always reply in Italian, briefly and precisely. For code, give a one-sentence " +
+            "explanation, then the code in a ``` block with the language name. " +
+            "For any other question, reply in plain text without code.",
+        textTemperature = 0.7,
+        repeatPenalty = 1.05,
+        topP = 0.8,
         parts = 6
     )
 
