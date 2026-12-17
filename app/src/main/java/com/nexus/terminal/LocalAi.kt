@@ -386,6 +386,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
         _messages.value = history + ChatMsg(false, "")
         _busy.value = true
         synchronized(bufLock) { pending.setLength(0) }
+        guardStopped = false
 
         if (p == Provider.LOCAL) generateLocal(history) else generateCloud(p, history)
     }
@@ -549,8 +550,12 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------ testo in arrivo
 
+    /** Vero dopo che il controllo del testo ha fermato la risposta (cinese o ripetizioni). */
+    @Volatile
+    private var guardStopped = false
+
     private fun onToken(piece: String) {
-        if (warming) return
+        if (warming || guardStopped) return
         synchronized(bufLock) {
             pending.append(piece)
             if (SystemClock.uptimeMillis() - lastFlush >= 60) flushLocked()
@@ -571,7 +576,32 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
             if (last == null || last.fromUser) {
                 list
             } else {
-                list.dropLast(1) + last.copy(text = clean(last.text + piece))
+                val joined = clean(last.text + piece)
+                if (_provider.value == Provider.LOCAL) {
+                    val g = TextGuard.guard(joined)
+                    if (g.stop) {
+                        guardStopped = true
+                        stopLocalGeneration()
+                        list.dropLast(1) + last.copy(text = g.text)
+                    } else {
+                        list.dropLast(1) + last.copy(text = joined)
+                    }
+                } else {
+                    list.dropLast(1) + last.copy(text = joined)
+                }
+            }
+        }
+    }
+
+    private fun stopLocalGeneration() {
+        val engine = llama
+        val id = llamaId
+        if (engine != null && id != null) {
+            ioScope.launch {
+                try {
+                    engine.stopCompletion(id)
+                } catch (_: Throwable) {
+                }
             }
         }
     }

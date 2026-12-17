@@ -57,10 +57,12 @@ object ModelCatalog {
             "ma non è specializzato sul codice.",
         // Istruzioni in inglese: i modelli Qwen le seguono meglio. Valori di campionamento vicini
         // a quelli consigliati da Qwen (temperatura 0,7, top_p 0,8, ripetizioni 1,05).
-        system = "You are Nexus, a friendly assistant. Always reply in Italian, in one or two " +
-            "short, natural sentences, and answer what the user says.",
-        textTemperature = 0.7,
-        repeatPenalty = 1.05,
+        system = "You are Nexus, a friendly assistant. Always reply in Italian, using only " +
+            "Latin letters (never Chinese or other alphabets), in one or two short, natural " +
+            "sentences. Answer exactly what the user says. Never repeat yourself or the " +
+            "previous answer.",
+        textTemperature = 0.5,
+        repeatPenalty = 1.1,
         topP = 0.8,
         // Deve rispondere in una o due frasi: 120 token bastano e non si perde tempo se divaga.
         textTokens = 120,
@@ -79,7 +81,7 @@ object ModelCatalog {
         minValidBytes = 420_000_000L,
         legacyFiles = listOf("qwen2.5-coder-0.5b-instruct-q4_0.gguf"),
         about = "Il modello di sempre: leggero e pensato per il codice.",
-        textTemperature = 0.4
+        textTemperature = 0.3
     )
 
     val free = LocalModel(
@@ -99,9 +101,10 @@ object ModelCatalog {
         system = "You are Nexus, a helpful assistant and programming expert. " +
             "Always reply in Italian, briefly and precisely. For code, give a one-sentence " +
             "explanation, then the code in a ``` block with the language name. " +
-            "For any other question, reply in plain text without code.",
-        textTemperature = 0.7,
-        repeatPenalty = 1.05,
+            "For any other question, reply in plain text without code. Use only Latin letters " +
+            "(never Chinese or other alphabets) and never repeat yourself.",
+        textTemperature = 0.5,
+        repeatPenalty = 1.08,
         topP = 0.8,
         // Il modello da 1,2 GB è il più pesante: lotti più piccoli, meno memoria di picco.
         batch = 256,
