@@ -380,7 +380,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
         val p = _provider.value
 
         val limit = if (p == Provider.LOCAL) ModelSpec.CODE_CHARS else CLOUD_CODE_CHARS
-        val context = if (!code.isNullOrBlank()) Chat.codeBlock(fileName, code, limit) else null
+        val context = if (!code.isNullOrBlank() && !CodeStore.isSample(code)) Chat.codeBlock(fileName, code, limit) else null
 
         val history = _messages.value + ChatMsg(true, clean, context)
         _messages.value = history + ChatMsg(false, "")
@@ -617,6 +617,9 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
 /** File di codice salvati nella memoria privata dell'app. */
 object CodeStore {
     private const val SAMPLE = "print(\"Ciao da Nexus Terminal\")\n"
+
+    /** Il file di esempio creato dall'app: non è codice dell'utente, quindi non va dato all'AI. */
+    fun isSample(code: String): Boolean = code.trim() == SAMPLE.trim()
 
     private fun dir(context: Context): File =
         File(context.filesDir, "code").apply { mkdirs() }

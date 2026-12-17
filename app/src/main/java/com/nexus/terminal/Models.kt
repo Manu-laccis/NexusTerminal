@@ -41,12 +41,14 @@ object ModelCatalog {
         id = FUN_ID,
         title = "SVAGO",
         name = "Qwen2.5 0.5B",
-        file = "qwen2.5-0.5b-instruct-q4_0.gguf",
+        // Q5_K_M al posto di Q4_0: su un modello da 0,5B la quantizzazione Q4_0 è molto più
+        // imprecisa (risposte senza senso, ripetizioni, italiano sbagliato).
+        file = "qwen2.5-0.5b-instruct-q5_k_m.gguf",
         url = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/" +
-            "qwen2.5-0.5b-instruct-q4_0.gguf",
-        sizeLabel = "circa 430 MB",
-        sizeBytes = 429_000_000L,
-        minValidBytes = 380_000_000L,
+            "qwen2.5-0.5b-instruct-q5_k_m.gguf",
+        sizeLabel = "circa 520 MB",
+        sizeBytes = 522_000_000L,
+        minValidBytes = 480_000_000L,
         about = "Leggero e veloce, per chiacchierare e scherzare. Capisce bene l'italiano, " +
             "ma non è specializzato sul codice.",
         // Istruzioni in inglese: i modelli Qwen le seguono meglio. Valori di campionamento vicini
@@ -78,12 +80,14 @@ object ModelCatalog {
         id = FREE_ID,
         title = "SENZA FILTRI",
         name = "Qwen2.5 1.5B senza filtri",
-        file = "Qwen2.5-1.5B-Instruct-abliterated.Q4_K_S.gguf",
+        // Q5_K_M al posto di Q4_K_S: la modifica "senza filtri" peggiora già un poco il modello,
+        // quindi conviene una quantizzazione più precisa.
+        file = "Qwen2.5-1.5B-Instruct-abliterated.Q5_K_M.gguf",
         url = "https://huggingface.co/mradermacher/Qwen2.5-1.5B-Instruct-abliterated-GGUF/resolve/main/" +
-            "Qwen2.5-1.5B-Instruct-abliterated.Q4_K_S.gguf",
-        sizeLabel = "circa 940 MB",
-        sizeBytes = 940_000_000L,
-        minValidBytes = 850_000_000L,
+            "Qwen2.5-1.5B-Instruct-abliterated.Q5_K_M.gguf",
+        sizeLabel = "circa 1,2 GB",
+        sizeBytes = 1_200_000_000L,
+        minValidBytes = 1_050_000_000L,
         about = "Il più potente ma anche il più pesante: sui telefoni vecchi può essere lento. " +
             "Versione modificata da terzi che non rifiuta le richieste: l'uso è a tua responsabilità.",
         system = "You are Nexus, a helpful assistant and programming expert. " +
@@ -105,7 +109,14 @@ object ModelCatalog {
     val obsoleteFiles: List<String> = listOf(
         "SmolLM2-360M-Instruct-Q4_K_M.gguf",
         "SmolLM2-360M-Instruct-Q4_K_M.gguf.part",
-        "SmolLM2-360M-Instruct-Q4_K_M.gguf.progress"
+        "SmolLM2-360M-Instruct-Q4_K_M.gguf.progress",
+        // Quantizzazioni sostituite da versioni più precise (risposte migliori).
+        "qwen2.5-0.5b-instruct-q4_0.gguf",
+        "qwen2.5-0.5b-instruct-q4_0.gguf.part",
+        "qwen2.5-0.5b-instruct-q4_0.gguf.progress",
+        "Qwen2.5-1.5B-Instruct-abliterated.Q4_K_S.gguf",
+        "Qwen2.5-1.5B-Instruct-abliterated.Q4_K_S.gguf.part",
+        "Qwen2.5-1.5B-Instruct-abliterated.Q4_K_S.gguf.progress"
     )
 
     fun byId(id: String?): LocalModel = all.firstOrNull { it.id == id } ?: default

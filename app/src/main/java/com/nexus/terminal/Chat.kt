@@ -114,7 +114,7 @@ object Chat {
 
     fun codeBlock(fileName: String, code: String, limit: Int): String {
         val cut = code.length > limit
-        return "File: $fileName\n```\n${code.take(limit)}\n```" +
+        return "File aperto nell'editor (usalo solo se la domanda lo riguarda): $fileName\n```\n${code.take(limit)}\n```" +
             if (cut) "\n(file troncato: mostrati i primi $limit caratteri)" else ""
     }
 

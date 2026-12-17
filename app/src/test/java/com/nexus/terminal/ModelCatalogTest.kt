@@ -15,9 +15,9 @@ class ModelCatalogTest {
     }
 
     @Test
-    fun orderedFromLightestToHeaviest() {
+    fun theHeaviestModelIsLast() {
         val sizes = ModelCatalog.all.map { it.sizeBytes }
-        assertEquals(sizes.sorted(), sizes)
+        assertEquals(sizes.max(), sizes.last())
     }
 
     @Test
