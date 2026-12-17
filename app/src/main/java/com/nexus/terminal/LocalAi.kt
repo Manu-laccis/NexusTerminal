@@ -125,6 +125,15 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
     private var lastFlush = 0L
 
     init {
+        // Toglie dal telefono i file dei modelli scartati (ad esempio SmolLM2).
+        ioScope.launch {
+            for (name in ModelCatalog.obsoleteFiles) {
+                try {
+                    File(modelDir, name).delete()
+                } catch (_: Exception) {
+                }
+            }
+        }
         viewModelScope.launch { ModelDownloader.status.collect { onDownloadStatus(it) } }
         for (p in listOf(Provider.GROQ, Provider.CLAUDE)) {
             val model = settings.getString("model_${p.name}", null)

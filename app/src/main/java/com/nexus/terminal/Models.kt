@@ -33,23 +33,22 @@ object ModelCatalog {
     const val CODER_ID = "coder"
     const val FREE_ID = "free"
 
-    val smol = LocalModel(
+    val chat = LocalModel(
         id = FUN_ID,
         title = "SVAGO",
-        name = "SmolLM2 360M",
-        file = "SmolLM2-360M-Instruct-Q4_K_M.gguf",
-        url = "https://huggingface.co/unsloth/SmolLM2-360M-Instruct-GGUF/resolve/main/" +
-            "SmolLM2-360M-Instruct-Q4_K_M.gguf",
-        sizeLabel = "circa 270 MB",
-        sizeBytes = 271_000_000L,
-        minValidBytes = 240_000_000L,
-        about = "Molto leggero e veloce, per chiacchierare e scherzare. Meno preciso, in italiano è limitato.",
-        // Il modello è addestrato soprattutto in inglese: le istruzioni in inglese le segue meglio.
-        system = "You are Nexus, a friendly and funny chat buddy. " +
-            "Always reply in Italian, in one or two short, natural sentences. " +
-            "Answer what the user asks. Never repeat the same word or phrase.",
-        textTemperature = 0.6,
-        repeatPenalty = 1.25
+        name = "Qwen2.5 0.5B",
+        file = "qwen2.5-0.5b-instruct-q4_0.gguf",
+        url = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/" +
+            "qwen2.5-0.5b-instruct-q4_0.gguf",
+        sizeLabel = "circa 430 MB",
+        sizeBytes = 429_000_000L,
+        minValidBytes = 380_000_000L,
+        about = "Leggero e veloce, per chiacchierare e scherzare. Capisce bene l'italiano, " +
+            "ma non è specializzato sul codice.",
+        system = "Sei Nexus, un compagno simpatico per chiacchierare. " +
+            "Rispondi sempre in italiano, in modo breve e naturale, con una o due frasi. " +
+            "Rispondi a quello che ti chiede l'utente e non ripetere le stesse parole.",
+        textTemperature = 0.7
     )
 
     val coder = LocalModel(
@@ -84,9 +83,16 @@ object ModelCatalog {
     )
 
     /** Nell'ordine in cui compaiono: dal più leggero al più pesante. */
-    val all: List<LocalModel> = listOf(smol, coder, free)
+    val all: List<LocalModel> = listOf(chat, coder, free)
 
     val default: LocalModel = coder
+
+    /** File di modelli tolti dall'elenco (provati e scartati): si cancellano per liberare spazio. */
+    val obsoleteFiles: List<String> = listOf(
+        "SmolLM2-360M-Instruct-Q4_K_M.gguf",
+        "SmolLM2-360M-Instruct-Q4_K_M.gguf.part",
+        "SmolLM2-360M-Instruct-Q4_K_M.gguf.progress"
+    )
 
     fun byId(id: String?): LocalModel = all.firstOrNull { it.id == id } ?: default
 }
