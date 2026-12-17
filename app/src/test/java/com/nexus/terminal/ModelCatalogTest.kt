@@ -35,6 +35,8 @@ class ModelCatalogTest {
             assertTrue(m.url.endsWith("/" + m.file))
             assertTrue(m.file.endsWith(".gguf"))
             assertTrue(m.minValidBytes in 1 until m.sizeBytes)
+            assertTrue(m.parts in 1..8)
+            assertTrue(m.textTemperature in 0.0..1.0)
         }
     }
 

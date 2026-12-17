@@ -154,7 +154,7 @@ object ModelDownloader {
         }
         if (total < model.minValidBytes) return false
 
-        val segments = DownloadPlan.split(total, ModelSpec.DOWNLOAD_PARTS)
+        val segments = DownloadPlan.split(total, model.parts)
         val saved = if (partFile.exists() && partFile.length() == total && progressFile.exists()) {
             try {
                 DownloadPlan.decode(progressFile.readText(), segments)

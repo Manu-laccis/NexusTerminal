@@ -39,9 +39,6 @@ import java.net.URL
 
 /** Impostazioni comuni a tutti i modelli locali (i modelli veri sono in ModelCatalog). */
 object ModelSpec {
-    /** Connessioni in parallelo per il download: un solo flusso spesso non riempie la banda. */
-    const val DOWNLOAD_PARTS = 4
-
     // Impostazioni scelte per la velocità su telefoni vecchi.
     const val CONTEXT = 2048
     const val MAX_NEW_TOKENS = 400
@@ -398,10 +395,12 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
                     "emit_partial_completion" to true,
                     // Risposte brevi e prevedibili: meno token da generare, quindi più veloce.
                     "n_predict" to (if (withCode) ModelSpec.MAX_NEW_TOKENS else ModelSpec.TEXT_NEW_TOKENS),
-                    "temperature" to 0.2,
+                    // Con il codice: risposte precise e poca ripetizione forzata (nel codice le ripetizioni
+                    // sono normali). A parole: un po' più di varietà, secondo il modello.
+                    "temperature" to (if (withCode) 0.2 else _model.value.textTemperature),
                     "top_k" to 20,
                     "top_p" to 0.9,
-                    "penalty_repeat" to 1.1,
+                    "penalty_repeat" to (if (withCode) 1.05 else 1.1),
                     "stop" to listOf("<|im_end|>", "<|im_start|>")
                 )
                 val result = engine.launchCompletion(id, params)

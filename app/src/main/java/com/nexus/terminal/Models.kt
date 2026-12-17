@@ -19,7 +19,11 @@ data class LocalModel(
     /** File di versioni precedenti dell'app: se già presenti si usano, senza riscaricare. */
     val legacyFiles: List<String> = emptyList(),
     val about: String,
-    val system: String = Chat.SYSTEM
+    val system: String = Chat.SYSTEM,
+    /** Creatività nelle risposte a parole (con il codice si usa sempre un valore basso e preciso). */
+    val textTemperature: Double = 0.5,
+    /** Connessioni in parallelo per il download: più alte per i file grandi. */
+    val parts: Int = 4
 )
 
 object ModelCatalog {
@@ -39,7 +43,8 @@ object ModelCatalog {
         minValidBytes = 240_000_000L,
         about = "Molto leggero e veloce, per chiacchierare e scherzare. Meno preciso, in italiano è limitato.",
         system = "Sei Nexus, un compagno simpatico per chiacchierare. " +
-            "Rispondi in italiano, in modo breve e semplice, con frasi normali."
+            "Rispondi in italiano, in modo breve e semplice, con frasi normali.",
+        textTemperature = 0.7
     )
 
     val coder = LocalModel(
@@ -53,7 +58,8 @@ object ModelCatalog {
         sizeBytes = 491_000_000L,
         minValidBytes = 420_000_000L,
         legacyFiles = listOf("qwen2.5-coder-0.5b-instruct-q4_0.gguf"),
-        about = "Il modello di sempre: leggero e pensato per il codice."
+        about = "Il modello di sempre: leggero e pensato per il codice.",
+        textTemperature = 0.4
     )
 
     val free = LocalModel(
@@ -67,7 +73,9 @@ object ModelCatalog {
         sizeBytes = 1_050_000_000L,
         minValidBytes = 800_000_000L,
         about = "Il più potente ma anche il più pesante: sui telefoni vecchi può essere lento. " +
-            "Versione modificata da terzi che non rifiuta le richieste: l'uso è a tua responsabilità."
+            "Versione modificata da terzi che non rifiuta le richieste: l'uso è a tua responsabilità.",
+        textTemperature = 0.5,
+        parts = 6
     )
 
     /** Nell'ordine in cui compaiono: dal più leggero al più pesante. */
