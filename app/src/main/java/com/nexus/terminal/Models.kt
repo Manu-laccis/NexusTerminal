@@ -22,6 +22,8 @@ data class LocalModel(
     val system: String = Chat.SYSTEM,
     /** Creatività nelle risposte a parole (con il codice si usa sempre un valore basso e preciso). */
     val textTemperature: Double = 0.5,
+    /** Penalità sulle parole ripetute nelle risposte a parole: più alta per i modelli che si incantano. */
+    val repeatPenalty: Double = 1.1,
     /** Connessioni in parallelo per il download: più alte per i file grandi. */
     val parts: Int = 4
 )
@@ -42,9 +44,12 @@ object ModelCatalog {
         sizeBytes = 271_000_000L,
         minValidBytes = 240_000_000L,
         about = "Molto leggero e veloce, per chiacchierare e scherzare. Meno preciso, in italiano è limitato.",
-        system = "Sei Nexus, un compagno simpatico per chiacchierare. " +
-            "Rispondi in italiano, in modo breve e semplice, con frasi normali.",
-        textTemperature = 0.7
+        // Il modello è addestrato soprattutto in inglese: le istruzioni in inglese le segue meglio.
+        system = "You are Nexus, a friendly and funny chat buddy. " +
+            "Always reply in Italian, in one or two short, natural sentences. " +
+            "Answer what the user asks. Never repeat the same word or phrase.",
+        textTemperature = 0.6,
+        repeatPenalty = 1.25
     )
 
     val coder = LocalModel(

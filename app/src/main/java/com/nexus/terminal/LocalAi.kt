@@ -400,7 +400,8 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
                     "temperature" to (if (withCode) 0.2 else _model.value.textTemperature),
                     "top_k" to 20,
                     "top_p" to 0.9,
-                    "penalty_repeat" to (if (withCode) 1.05 else 1.1),
+                    "penalty_repeat" to (if (withCode) 1.05 else _model.value.repeatPenalty),
+                    "penalty_last_n" to 128,
                     "stop" to listOf("<|im_end|>", "<|im_start|>")
                 )
                 val result = engine.launchCompletion(id, params)
