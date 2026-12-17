@@ -61,7 +61,13 @@ internal fun AssistantTab(
         ProviderBar(provider) { vm.setProvider(it) }
 
         if (provider == Provider.LOCAL) {
-            LocalCard(vm, localState)
+            // Senza il modello attivo la scheda può occupare lo spazio e scorrere: così il pulsante
+            // di download non finisce nascosto sotto la barra, anche con descrizioni lunghe.
+            LocalCard(
+                vm,
+                localState,
+                if (localState == ModelState.Loaded) Modifier else Modifier.weight(1f, fill = false)
+            )
         } else {
             CloudCard(vm, provider, cloud[provider] ?: CloudState.Disconnected)
         }
@@ -420,11 +426,14 @@ private fun CloudCard(vm: AiViewModel, p: Provider, state: CloudState) {
 // ------------------------------------------------------------------ modello locale
 
 @Composable
-private fun LocalCard(vm: AiViewModel, state: ModelState) {
+private fun LocalCard(vm: AiViewModel, state: ModelState, modifier: Modifier = Modifier) {
     val model by vm.model.collectAsState()
-    Column {
-        ModelPicker(vm, model, state)
-        LocalStatus(vm, model, state)
+    var expanded by remember { mutableStateOf(false) }
+    val loaded = state == ModelState.Loaded
+    Column(modifier = modifier.verticalScroll(rememberScrollState())) {
+        // Con il modello attivo l'elenco resta chiuso per lasciare spazio alla chat: si apre toccando.
+        if (!loaded || expanded) ModelPicker(vm, model, state)
+        LocalStatus(vm, model, state, onToggle = { expanded = !expanded })
     }
 }
 
@@ -487,7 +496,7 @@ private fun ModelPicker(vm: AiViewModel, current: LocalModel, state: ModelState)
 }
 
 @Composable
-private fun LocalStatus(vm: AiViewModel, model: LocalModel, state: ModelState) {
+private fun LocalStatus(vm: AiViewModel, model: LocalModel, state: ModelState, onToggle: () -> Unit) {
     val cardModifier = Modifier
         .fillMaxWidth()
         .padding(horizontal = 12.dp, vertical = 4.dp)
@@ -497,10 +506,13 @@ private fun LocalStatus(vm: AiViewModel, model: LocalModel, state: ModelState) {
     when (state) {
         ModelState.Loaded -> {
             Text(
-                "● ${model.name} attivo · sul telefono · offline",
+                "● ${model.name} attivo · offline · tocca per cambiare modello",
                 color = Green,
                 fontSize = 11.sp,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggle() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
             )
         }
 
