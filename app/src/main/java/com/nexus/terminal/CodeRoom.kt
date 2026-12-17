@@ -122,6 +122,20 @@ fun CodeRoomPage(
         runUi = null
     }
 
+    /** Dopo il terminale: i file possono essere cambiati, creati o cancellati da lì. */
+    fun refreshFromDisk() {
+        val all = CodeStore.list(context)
+        files = all
+        if (current !in all) {
+            dirty = false
+            current = all.first()
+            field = TextFieldValue(CodeStore.read(context, current))
+            runUi = null
+        } else if (!dirty) {
+            field = TextFieldValue(CodeStore.read(context, current))
+        }
+    }
+
     fun runCode() {
         save()
         val ext = current.substringAfterLast('.', "").lowercase()
@@ -188,7 +202,7 @@ fun CodeRoomPage(
             current,
             field.text
         )
-        tab = 1
+        tab = 2
     }
 
     DisposableEffect(Unit) {
@@ -226,11 +240,16 @@ fun CodeRoomPage(
                 .background(Panel)
         ) {
             TabButton("EDITOR", tab == 0, Modifier.weight(1f)) {
+                if (tab != 0) refreshFromDisk()
                 tab = 0
             }
-            TabButton("ASSISTENTE", tab == 1, Modifier.weight(1f)) {
+            TabButton("TERMINALE", tab == 1, Modifier.weight(1f)) {
                 save()
                 tab = 1
+            }
+            TabButton("ASSISTENTE", tab == 2, Modifier.weight(1f)) {
+                save()
+                tab = 2
             }
         }
 
@@ -355,6 +374,14 @@ fun CodeRoomPage(
                 }
                 Spacer(Modifier.height(8.dp))
             }
+        } else if (tab == 1) {
+            TerminalTab(
+                onEdit = { name ->
+                    files = CodeStore.list(context)
+                    openFile(name)
+                    tab = 0
+                }
+            )
         } else {
             AssistantTab(
                 vm = vm,
