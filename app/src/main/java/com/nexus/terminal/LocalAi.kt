@@ -37,23 +37,10 @@ import java.util.concurrent.atomic.AtomicLongArray
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Modello usato dall'assistente locale: il più leggero con una qualità decente sul codice. */
+/** Impostazioni comuni a tutti i modelli locali (i modelli veri sono in ModelCatalog). */
 object ModelSpec {
-    const val NAME = "Qwen2.5-Coder 0.5B"
-    const val FILE = "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"
-
-    /** Modello della versione precedente: se è già sul telefono si usa, senza riscaricare. */
-    const val LEGACY_FILE = "qwen2.5-coder-0.5b-instruct-q4_0.gguf"
-    const val URL =
-        "https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/$FILE"
-    const val SIZE_LABEL = "circa 490 MB"
-    const val SIZE_BYTES = 491_000_000L
-
     /** Connessioni in parallelo per il download: un solo flusso spesso non riempie la banda. */
     const val DOWNLOAD_PARTS = 4
-
-    /** Sotto questa soglia il file è sicuramente incompleto. */
-    const val MIN_VALID_BYTES = 420_000_000L
 
     // Impostazioni scelte per la velocità su telefoni vecchi.
     const val CONTEXT = 2048
@@ -88,9 +75,13 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
 
     private val modelDir = ModelDownloader.dir(app)
 
-    /** Il modello da usare: quello nuovo, oppure quello della versione precedente se c'è già. */
+    /** Il modello locale scelto (di base quello per il codice, come prima). */
+    private val _model = MutableStateFlow(ModelCatalog.byId(settings.getString("local_model", null)))
+    val model: StateFlow<LocalModel> = _model.asStateFlow()
+
+    /** Il file del modello scelto: quello nuovo, oppure quello di una versione precedente se c'è già. */
     private val modelFile: File
-        get() = ModelDownloader.usableFile(ctx) ?: File(modelDir, ModelSpec.FILE)
+        get() = ModelDownloader.usableFile(ctx, _model.value) ?: File(modelDir, _model.value.file)
 
     private val _provider = MutableStateFlow(Provider.LOCAL)
     val provider: StateFlow<Provider> = _provider.asStateFlow()
@@ -158,10 +149,35 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
         _cloud.update { it + (p to s) }
     }
 
-    private fun isModelValid(): Boolean =
-        modelFile.exists() && modelFile.length() >= ModelSpec.MIN_VALID_BYTES
+    private fun isModelValid(): Boolean = ModelDownloader.usableFile(ctx, _model.value) != null
 
     fun hasModelFile(): Boolean = isModelValid()
+
+    /** Vero se il file di quel modello è già sul telefono. */
+    fun isDownloaded(m: LocalModel): Boolean = ModelDownloader.usableFile(ctx, m) != null
+
+    /**
+     * Cambia il modello locale. Non si può mentre l'assistente risponde, si carica o si scarica:
+     * se serve, si aspetta. Il modello precedente esce dalla memoria e quello nuovo si carica.
+     */
+    fun selectLocalModel(m: LocalModel) {
+        if (m.id == _model.value.id) return
+        if (ModelDownloader.isRunning() || _busy.value || _modelState.value == ModelState.Loading) return
+        stop()
+        val engine = llama
+        val id = llamaId
+        if (engine != null && id != null) {
+            try {
+                engine.releaseContext(id)
+            } catch (_: Throwable) {
+            }
+        }
+        llamaId = null
+        _model.value = m
+        settings.edit().putString("local_model", m.id).apply()
+        _modelState.value = if (isModelValid()) ModelState.Ready else ModelState.Missing
+        if (_modelState.value == ModelState.Ready) loadModel()
+    }
 
     fun setProvider(p: Provider) {
         if (p == _provider.value) return
@@ -179,12 +195,13 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
     fun download() {
         if (ModelDownloader.isRunning()) return
         NotificationAccess.ask()
-        _modelState.value = ModelState.Downloading(0, ModelSpec.SIZE_BYTES)
+        val m = _model.value
+        _modelState.value = ModelState.Downloading(0, m.sizeBytes)
         try {
-            DownloadService.start(ctx)
+            DownloadService.start(ctx, m)
         } catch (_: Exception) {
             // Se il sistema non permette il servizio, si scarica comunque finché l'app è aperta.
-            ModelDownloader.start(ctx)
+            ModelDownloader.start(ctx, m)
         }
     }
 
@@ -194,6 +211,8 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun onDownloadStatus(s: DownloadStatus) {
+        // Lo stato del download riguarda il modello che si sta scaricando: se è un altro, si ignora.
+        if (s != DownloadStatus.Idle && ModelDownloader.active?.id != _model.value.id) return
         when (s) {
             is DownloadStatus.Running -> _modelState.value = ModelState.Downloading(s.done, s.total)
 
@@ -217,24 +236,24 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun deleteModel() {
-        stop()
-        val engine = llama
-        val id = llamaId
-        if (engine != null && id != null) {
-            try {
-                engine.releaseContext(id)
-            } catch (_: Throwable) {
+    /** Elimina i file di un modello (di base quello scelto) e libera lo spazio. */
+    fun deleteModel(m: LocalModel = _model.value) {
+        val isCurrent = m.id == _model.value.id
+        if (isCurrent) {
+            stop()
+            val engine = llama
+            val id = llamaId
+            if (engine != null && id != null) {
+                try {
+                    engine.releaseContext(id)
+                } catch (_: Throwable) {
+                }
             }
+            llamaId = null
         }
-        llamaId = null
-        ModelDownloader.cancel()
-        for (name in listOf(ModelSpec.FILE, ModelSpec.LEGACY_FILE)) {
-            File(modelDir, name).delete()
-        }
-        File(modelDir, ModelSpec.FILE + ".part").delete()
-        File(modelDir, ModelSpec.FILE + ".progress").delete()
-        _modelState.value = ModelState.Missing
+        if (ModelDownloader.isRunning() && ModelDownloader.active?.id == m.id) ModelDownloader.cancel()
+        ModelDownloader.allFiles(ctx, m).forEach { it.delete() }
+        if (isCurrent) _modelState.value = ModelState.Missing
     }
 
     // ------------------------------------------------------------ caricamento modello locale
@@ -292,7 +311,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
             engine.launchCompletion(
                 id,
                 mapOf<String, Any>(
-                    "prompt" to "<|im_start|>system\n${Chat.SYSTEM}<|im_end|>\n",
+                    "prompt" to "<|im_start|>system\n${_model.value.system}<|im_end|>\n",
                     "emit_partial_completion" to false,
                     "n_predict" to 1,
                     "temperature" to 0.0
@@ -372,7 +391,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
                 val id = llamaId
                 if (engine == null || id == null) throw IllegalStateException("modello non caricato")
                 // Il codice resta insieme alla domanda: il modello piccolo risponde meglio così.
-                val prompt = Chat.chatMl(Chat.SYSTEM, Chat.toWire(history), ModelSpec.HISTORY_CHARS)
+                val prompt = Chat.chatMl(_model.value.system, Chat.toWire(history), ModelSpec.HISTORY_CHARS)
                 val withCode = history.lastOrNull()?.context != null
                 val params = mapOf<String, Any>(
                     "prompt" to prompt,

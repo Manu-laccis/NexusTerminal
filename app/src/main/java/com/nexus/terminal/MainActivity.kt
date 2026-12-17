@@ -685,9 +685,11 @@ private fun SettingsPage(vm: AiViewModel, aiState: ModelState) {
     val aiProvider by vm.provider.collectAsState()
     var blockNet by remember { mutableStateOf(Prefs.blockNet(context)) }
     var showConsole by remember { mutableStateOf(Prefs.showConsole(context)) }
-    var confirmDelete by remember { mutableStateOf(false) }
+    val currentModel by vm.model.collectAsState()
+    var deleteTarget by remember { mutableStateOf<LocalModel?>(null) }
 
-    val canDeleteModel = aiState == ModelState.Ready ||
+    // Il modello in uso si elimina solo quando non sta caricando o scaricando.
+    val currentIdle = aiState == ModelState.Ready ||
         aiState == ModelState.Loaded ||
         aiState is ModelState.Failed
 
@@ -719,21 +721,32 @@ private fun SettingsPage(vm: AiViewModel, aiState: ModelState) {
             fontSize = 11.sp
         )
         Spacer(Modifier.height(10.dp))
-        Text(
-            "Modello locale: ${ModelSpec.NAME} · ${modelLabel(aiState)}",
-            color = Grey,
-            fontSize = 12.sp
-        )
-        if (canDeleteModel) {
+        Text("Modelli locali (si scelgono nell'Assistente):", color = Grey, fontSize = 12.sp)
+        ModelCatalog.all.forEach { m ->
+            val here = vm.isDownloaded(m)
+            val isCurrent = m.id == currentModel.id
+            val status = when {
+                isCurrent -> modelLabel(aiState)
+                here -> "SCARICATO"
+                else -> "NON SCARICATO"
+            }
             Text(
-                "ELIMINA MODELLO LOCALE (libera ${ModelSpec.SIZE_LABEL})",
-                color = Red,
+                "${m.title} · ${m.name} · $status",
+                color = White,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .clickable { confirmDelete = true }
-                    .padding(vertical = 10.dp)
+                modifier = Modifier.padding(top = 8.dp)
             )
+            if (here && (!isCurrent || currentIdle)) {
+                Text(
+                    "ELIMINA (libera ${m.sizeLabel})",
+                    color = Red,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clickable { deleteTarget = m }
+                        .padding(vertical = 8.dp)
+                )
+            }
         }
 
         Spacer(Modifier.height(20.dp))
@@ -759,26 +772,26 @@ private fun SettingsPage(vm: AiViewModel, aiState: ModelState) {
         )
     }
 
-    if (confirmDelete) {
+    deleteTarget?.let { target ->
         AlertDialog(
-            onDismissRequest = { confirmDelete = false },
+            onDismissRequest = { deleteTarget = null },
             containerColor = Panel,
-            title = { Text("Eliminare il modello?", color = White) },
+            title = { Text("Eliminare ${target.name}?", color = White) },
             text = {
                 Text(
-                    "L'assistente locale non sarà disponibile finché non lo scarichi di nuovo.",
+                    "L'assistente non potrà usare questo modello finché non lo scarichi di nuovo.",
                     color = Grey
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
-                    vm.deleteModel()
-                    NoticeCenter.post("Modello eliminato", "Spazio liberato sul telefono.")
-                    confirmDelete = false
+                    vm.deleteModel(target)
+                    NoticeCenter.post("Modello eliminato", "${target.name}: spazio liberato sul telefono.")
+                    deleteTarget = null
                 }) { Text("ELIMINA", color = Red) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
+                TextButton(onClick = { deleteTarget = null }) {
                     Text("ANNULLA", color = White)
                 }
             }

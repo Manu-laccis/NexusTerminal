@@ -43,7 +43,7 @@ class DownloadService : Service() {
         } else {
             startForeground(NOTIF_ID, first)
         }
-        ModelDownloader.start(applicationContext)
+        ModelDownloader.start(applicationContext, ModelCatalog.byId(intent?.getStringExtra(EXTRA_MODEL)))
         if (watcher?.isActive != true) watcher = scope.launch { watch() }
         return START_NOT_STICKY
     }
@@ -58,7 +58,7 @@ class DownloadService : Service() {
                         last = now
                         val mb = "${s.done / 1_000_000} / ${s.total / 1_000_000} MB"
                         val pct = if (s.total > 0) (s.done * 100 / s.total).toInt() else 0
-                        notify(NOTIF_ID, build("Scarico ${ModelSpec.NAME}", mb, pct, s.total, ongoing = true))
+                        notify(NOTIF_ID, build("Scarico ${ModelDownloader.active?.name ?: "il modello"}", mb, pct, s.total, ongoing = true))
                     }
                 }
 
@@ -148,10 +148,12 @@ class DownloadService : Service() {
         private const val DONE_ID = 42
         private const val ACTION_CANCEL = "com.nexus.terminal.CANCEL_DOWNLOAD"
 
-        fun start(context: Context) {
+        private const val EXTRA_MODEL = "model_id"
+
+        fun start(context: Context, model: LocalModel) {
             ContextCompat.startForegroundService(
                 context,
-                Intent(context, DownloadService::class.java)
+                Intent(context, DownloadService::class.java).putExtra(EXTRA_MODEL, model.id)
             )
         }
     }

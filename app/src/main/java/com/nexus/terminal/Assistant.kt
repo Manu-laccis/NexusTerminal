@@ -421,6 +421,73 @@ private fun CloudCard(vm: AiViewModel, p: Provider, state: CloudState) {
 
 @Composable
 private fun LocalCard(vm: AiViewModel, state: ModelState) {
+    val model by vm.model.collectAsState()
+    Column {
+        ModelPicker(vm, model, state)
+        LocalStatus(vm, model, state)
+    }
+}
+
+/** Elenco dei modelli locali: si tocca per scegliere. Bloccato mentre si carica o si risponde. */
+@Composable
+private fun ModelPicker(vm: AiViewModel, current: LocalModel, state: ModelState) {
+    val busy by vm.busy.collectAsState()
+    val locked = busy || state == ModelState.Loading || state is ModelState.Downloading
+    val downloaded = remember(state, current) { ModelCatalog.all.map { vm.isDownloaded(it) } }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .background(Panel, RoundedCornerShape(12.dp))
+            .padding(vertical = 6.dp)
+    ) {
+        Text(
+            "MODELLO",
+            color = Grey,
+            fontSize = 10.sp,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        ModelCatalog.all.forEachIndexed { i, m ->
+            val selected = m.id == current.id
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !locked && !selected) { vm.selectLocalModel(m) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (selected) "●" else "○",
+                    color = if (selected) Red else Grey,
+                    modifier = Modifier.padding(end = 10.dp)
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "${m.title} · ${m.name}",
+                        color = if (selected) White else Grey,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        m.sizeLabel + " · " + if (downloaded[i]) "scaricato" else "da scaricare",
+                        color = Grey,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+        Text(
+            current.about,
+            color = Grey,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun LocalStatus(vm: AiViewModel, model: LocalModel, state: ModelState) {
     val cardModifier = Modifier
         .fillMaxWidth()
         .padding(horizontal = 12.dp, vertical = 4.dp)
@@ -430,7 +497,7 @@ private fun LocalCard(vm: AiViewModel, state: ModelState) {
     when (state) {
         ModelState.Loaded -> {
             Text(
-                "● ${ModelSpec.NAME} attivo · sul telefono · offline",
+                "● ${model.name} attivo · sul telefono · offline",
                 color = Green,
                 fontSize = 11.sp,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
@@ -441,7 +508,7 @@ private fun LocalCard(vm: AiViewModel, state: ModelState) {
             Text("ASSISTENTE AI LOCALE", color = Red, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Serve scaricare il modello ${ModelSpec.NAME} (${ModelSpec.SIZE_LABEL}). " +
+                "Serve scaricare il modello ${model.name} (${model.sizeLabel}). " +
                     "Si fa una volta sola, meglio con il Wi-Fi. Dopo funziona senza internet.",
                 color = White,
                 fontSize = 12.sp

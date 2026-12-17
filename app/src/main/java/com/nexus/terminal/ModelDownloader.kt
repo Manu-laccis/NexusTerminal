@@ -53,23 +53,33 @@ object ModelDownloader {
 
     fun dir(ctx: Context): File = File(ctx.filesDir, "models").apply { mkdirs() }
 
-    private fun target(ctx: Context) = File(dir(ctx), ModelSpec.FILE)
-    private fun legacy(ctx: Context) = File(dir(ctx), ModelSpec.LEGACY_FILE)
-    private fun part(ctx: Context) = File(dir(ctx), ModelSpec.FILE + ".part")
-    private fun progress(ctx: Context) = File(dir(ctx), ModelSpec.FILE + ".progress")
+    /** Il modello in scarico in questo momento (o l'ultimo scaricato). */
+    @Volatile
+    var active: LocalModel? = null
+        private set
 
-    /** Il file del modello da usare: il nuovo, oppure quello della versione precedente se c'è già. */
-    fun usableFile(ctx: Context): File? =
-        listOf(target(ctx), legacy(ctx)).firstOrNull {
-            it.exists() && it.length() >= ModelSpec.MIN_VALID_BYTES
+    private fun target(ctx: Context, m: LocalModel) = File(dir(ctx), m.file)
+    private fun part(ctx: Context, m: LocalModel) = File(dir(ctx), m.file + ".part")
+    private fun progress(ctx: Context, m: LocalModel) = File(dir(ctx), m.file + ".progress")
+
+    /** Il file del modello da usare: il nuovo, oppure quello di una versione precedente se c'è già. */
+    fun usableFile(ctx: Context, m: LocalModel): File? =
+        (listOf(m.file) + m.legacyFiles).map { File(dir(ctx), it) }.firstOrNull {
+            it.exists() && it.length() >= m.minValidBytes
         }
 
+    /** Tutti i file di un modello (anche parziali), per cancellarli. */
+    fun allFiles(ctx: Context, m: LocalModel): List<File> =
+        (listOf(m.file) + m.legacyFiles + listOf(m.file + ".part", m.file + ".progress"))
+            .map { File(dir(ctx), it) }
+
     @Synchronized
-    fun start(ctx: Context): Boolean {
+    fun start(ctx: Context, model: LocalModel): Boolean {
         if (isRunning()) return false
         val app = ctx.applicationContext
-        _status.value = DownloadStatus.Running(bytesAlready(app), ModelSpec.SIZE_BYTES)
-        job = scope.launch { execute(app) }
+        active = model
+        _status.value = DownloadStatus.Running(bytesAlready(app, model), model.sizeBytes)
+        job = scope.launch { execute(app, model) }
         return true
     }
 
@@ -78,19 +88,19 @@ object ModelDownloader {
         _status.value = DownloadStatus.Cancelled
     }
 
-    private suspend fun execute(ctx: Context) {
+    private suspend fun execute(ctx: Context, model: LocalModel) {
         try {
-            val missing = ModelSpec.SIZE_BYTES - bytesAlready(ctx)
+            val missing = model.sizeBytes - bytesAlready(ctx, model)
             if (dir(ctx).usableSpace < missing + 50_000_000L) {
                 throw IllegalStateException(
                     "spazio insufficiente: servono circa ${missing / 1_000_000 + 50} MB liberi"
                 )
             }
             // Prima su più connessioni; se il server non lo permette, come prima su una sola.
-            if (!downloadParallel(ctx)) downloadBlocking(ctx)
-            // Il modello della versione precedente non serve più: libera lo spazio.
-            legacy(ctx).delete()
-            NoticeCenter.post("Modello scaricato", "${ModelSpec.NAME} è pronto all'uso.")
+            if (!downloadParallel(ctx, model)) downloadBlocking(ctx, model)
+            // Il file di una versione precedente non serve più: libera lo spazio.
+            model.legacyFiles.forEach { File(dir(ctx), it).delete() }
+            NoticeCenter.post("Modello scaricato", "${model.name} è pronto all'uso.")
             _status.value = DownloadStatus.Done
         } catch (e: CancellationException) {
             _status.value = DownloadStatus.Cancelled
@@ -106,18 +116,18 @@ object ModelDownloader {
         if (e is IllegalStateException) (e.message ?: "errore") + "." else Chat.friendlyNetworkError(e)
 
     /** Byte già scaricati: dall'avanzamento salvato, oppure dal file parziale della vecchia versione. */
-    private fun bytesAlready(ctx: Context): Long {
-        val progressFile = progress(ctx)
-        val partFile = part(ctx)
+    private fun bytesAlready(ctx: Context, model: LocalModel): Long {
+        val progressFile = progress(ctx, model)
+        val partFile = part(ctx, model)
         if (progressFile.exists()) {
             val saved = progressFile.readText().split(",").sumOf { it.trim().toLongOrNull() ?: 0L }
             if (saved > 0) return saved
         }
-        return if (partFile.exists()) minOf(partFile.length(), ModelSpec.SIZE_BYTES) else 0L
+        return if (partFile.exists()) minOf(partFile.length(), model.sizeBytes) else 0L
     }
 
-    private fun openDownload(rangeFrom: Long, rangeTo: Long?): HttpURLConnection =
-        (URL(ModelSpec.URL).openConnection() as HttpURLConnection).apply {
+    private fun openDownload(model: LocalModel, rangeFrom: Long, rangeTo: Long?): HttpURLConnection =
+        (URL(model.url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 20_000
             readTimeout = 30_000
             instanceFollowRedirects = true
@@ -130,19 +140,19 @@ object ModelDownloader {
      * Scarica il modello su più connessioni, ognuna su una fetta del file. Riprende da dove si
      * era fermato. Restituisce false se il server non supporta i download a fette.
      */
-    private suspend fun downloadParallel(ctx: Context): Boolean {
-        val partFile = part(ctx)
-        val progressFile = progress(ctx)
+    private suspend fun downloadParallel(ctx: Context, model: LocalModel): Boolean {
+        val partFile = part(ctx, model)
+        val progressFile = progress(ctx, model)
 
         val total: Long
-        val probe = openDownload(0, 0)
+        val probe = openDownload(model, 0, 0)
         try {
             if (probe.responseCode != 206) return false
             total = DownloadPlan.parseTotal(probe.getHeaderField("Content-Range")) ?: return false
         } finally {
             probe.disconnect()
         }
-        if (total < ModelSpec.MIN_VALID_BYTES) return false
+        if (total < model.minValidBytes) return false
 
         val segments = DownloadPlan.split(total, ModelSpec.DOWNLOAD_PARTS)
         val saved = if (partFile.exists() && partFile.length() == total && progressFile.exists()) {
@@ -183,7 +193,7 @@ object ModelDownloader {
 
         coroutineScope {
             val workers = segments.map { seg ->
-                async(Dispatchers.IO) { downloadSegment(partFile, seg, done, connections) }
+                async(Dispatchers.IO) { downloadSegment(model, partFile, seg, done, connections) }
             }
             try {
                 var lastSave = 0L
@@ -213,7 +223,7 @@ object ModelDownloader {
             throw IllegalStateException("file incompleto")
         }
         _status.value = DownloadStatus.Running(total, total)
-        val modelFile = target(ctx)
+        val modelFile = target(ctx, model)
         modelFile.delete()
         if (!partFile.renameTo(modelFile)) {
             throw IllegalStateException("impossibile salvare il modello")
@@ -223,6 +233,7 @@ object ModelDownloader {
     }
 
     private suspend fun downloadSegment(
+        model: LocalModel,
         partFile: File,
         seg: Segment,
         done: AtomicLongArray,
@@ -234,7 +245,7 @@ object ModelDownloader {
             val before = done.get(seg.index)
             if (before >= seg.length) return
             try {
-                val conn = openDownload(seg.start + before, seg.end)
+                val conn = openDownload(model, seg.start + before, seg.end)
                 connections.add(conn)
                 try {
                     if (conn.responseCode != 206) {
@@ -274,11 +285,11 @@ object ModelDownloader {
     }
 
     /** Download su una sola connessione, se il server non permette le fette. */
-    private suspend fun downloadBlocking(ctx: Context) {
-        val partFile = part(ctx)
+    private suspend fun downloadBlocking(ctx: Context, model: LocalModel) {
+        val partFile = part(ctx, model)
         var existing = if (partFile.exists()) partFile.length() else 0L
 
-        val conn = (URL(ModelSpec.URL).openConnection() as HttpURLConnection).apply {
+        val conn = (URL(model.url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 20_000
             readTimeout = 30_000
             instanceFollowRedirects = true
@@ -325,11 +336,11 @@ object ModelDownloader {
             if (total > 0 && partFile.length() != total) {
                 throw IllegalStateException("file incompleto")
             }
-            if (partFile.length() < ModelSpec.MIN_VALID_BYTES) {
+            if (partFile.length() < model.minValidBytes) {
                 partFile.delete()
                 throw IllegalStateException("file scaricato non valido")
             }
-            val modelFile = target(ctx)
+            val modelFile = target(ctx, model)
             modelFile.delete()
             if (!partFile.renameTo(modelFile)) {
                 throw IllegalStateException("impossibile salvare il modello")
