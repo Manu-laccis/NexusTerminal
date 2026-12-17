@@ -430,10 +430,27 @@ private fun LocalCard(vm: AiViewModel, state: ModelState, modifier: Modifier = M
     val model by vm.model.collectAsState()
     var expanded by remember { mutableStateOf(false) }
     val loaded = state == ModelState.Loaded
-    Column(modifier = modifier.verticalScroll(rememberScrollState())) {
-        // Con il modello attivo l'elenco resta chiuso per lasciare spazio alla chat: si apre toccando.
-        if (!loaded || expanded) ModelPicker(vm, model, state)
-        LocalStatus(vm, model, state, onToggle = { expanded = !expanded })
+    val scroll = rememberScrollState()
+    Box(modifier = modifier) {
+        Column(modifier = Modifier.verticalScroll(scroll)) {
+            // Con il modello attivo l'elenco resta chiuso per lasciare spazio alla chat: si apre toccando.
+            if (!loaded || expanded) ModelPicker(vm, model, state)
+            LocalStatus(vm, model, state, onToggle = { expanded = !expanded })
+        }
+        // C'è altro più in basso (ad esempio il pulsante di download): lo si segnala.
+        if (scroll.canScrollForward) {
+            Text(
+                "▼ scorri per vedere altro",
+                color = Red,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 6.dp)
+                    .background(Background.copy(alpha = 0.92f), RoundedCornerShape(50))
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            )
+        }
     }
 }
 
