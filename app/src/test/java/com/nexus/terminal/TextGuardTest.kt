@@ -31,9 +31,36 @@ class TextGuardTest {
     }
 
     @Test
-    fun shortCodeWithSimilarLinesIsNotCut() {
-        val code = "```python\nprint(1)\nprint(2)\nprint(3)\n```"
+    fun repeatedClosingTagsInHtmlAreNotCut() {
+        val html = "Ecco la pagina:\n```html\n<div>\n  <div>\n    <div>\n      <p>Ciao a tutti</p>\n" +
+            "    </div>\n  </div>\n</div>\n<div>\n  <div>\n    <div>\n      <p>Ciao a tutti</p>\n" +
+            "    </div>\n  </div>\n</div>\n<div>\n  <div>\n    <div>\n      <p>Ciao a tutti</p>\n" +
+            "    </div>\n  </div>\n</div>"
+        assertTrue(html.length > 200)
+        assertFalse(TextGuard.guard(html).stop)
+    }
+
+    @Test
+    fun longSimilarCodeLinesAreNotCut() {
+        val line = "    risultato = calcola_somma_dei_numeri(primo_numero, secondo_numero)  # somma\n"
+        val code = "Ecco:\n```python\ndef f(primo_numero, secondo_numero):\n" + line.repeat(4)
+        assertTrue(code.length > 80)
         assertFalse(TextGuard.guard(code).stop)
+    }
+
+    @Test
+    fun sameLineRepeatedManyTimesInCodeIsCut() {
+        val code = "Ecco:\n```python\nprint(1)\n" + "x = x + 1\n".repeat(10) + "x = x"
+        val r = TextGuard.guard(code)
+        assertTrue(r.stop)
+        assertTrue(r.text.startsWith("Ecco:\n```python\nprint(1)\nx = x + 1"))
+        assertTrue(r.text.length < code.length)
+    }
+
+    @Test
+    fun finishedCodeBlockWithProseAfterIsLeftAlone() {
+        val text = "Ecco:\n```python\nprint(1)\n```\nFatto. Fatto. Fatto. Fatto. Fatto. Fatto. Fatto."
+        assertFalse(TextGuard.guard(text).stop)
     }
 
     @Test

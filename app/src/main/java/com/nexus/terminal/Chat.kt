@@ -278,10 +278,24 @@ object TextGuard {
             code in 0x4E00..0x9FFF || code in 0xAC00..0xD7AF
     }
 
-    /** Taglia al primo carattere cinese/giapponese/coreano e alla prima ripetizione evidente. */
+    /**
+     * Taglia al primo carattere cinese/giapponese/coreano e alla prima ripetizione evidente.
+     * Dentro un blocco di codice (```) le ripetizioni sono normali (più </div>, più print):
+     * lì si interviene solo se la stessa riga si ripete molte volte di seguito.
+     */
     fun guard(text: String): Result {
         val cjk = text.indexOfFirst { isCjk(it) }
         if (cjk >= 0) return Result(text.substring(0, cjk).trimEnd(), true)
+
+        val fences = Regex("```").findAll(text).count()
+        if (fences > 0) {
+            // Si controlla solo se la risposta finisce dentro un blocco di codice ancora aperto.
+            if (fences % 2 == 1) {
+                val cut = repeatedLinesCut(text)
+                if (cut != null) return Result(cut, true)
+            }
+            return Result(text, false)
+        }
 
         if (text.length >= 80) {
             val tail = text.takeLast(24)
@@ -293,6 +307,26 @@ object TextGuard {
             }
         }
         return Result(text, false)
+    }
+
+    /** Righe uguali di seguito a cui si considera "incantato" il modello dentro il codice. */
+    private const val MAX_SAME_LINES = 8
+
+    /** Se le ultime righe sono la stessa riga ripetuta [MAX_SAME_LINES] volte, restituisce il testo prima. */
+    private fun repeatedLinesCut(text: String): String? {
+        val lines = text.split('\n')
+        if (lines.size < MAX_SAME_LINES + 1) return null
+        // L'ultima riga può essere ancora a metà: si guardano quelle già complete.
+        val done = lines.dropLast(1)
+        val last = done.last().trim()
+        if (last.length < 3) return null
+        var run = 0
+        for (i in done.indices.reversed()) {
+            if (done[i].trim() == last) run++ else break
+        }
+        if (run < MAX_SAME_LINES) return null
+        val keep = done.size - run + 1
+        return done.take(keep).joinToString("\n").trimEnd()
     }
 
     /** Toglie i segni Markdown che nelle risposte a parole si vedrebbero come simboli (**, ###, `). */
