@@ -654,6 +654,9 @@ object CodeStore {
     private fun dir(context: Context): File =
         File(context.filesDir, "code").apply { mkdirs() }
 
+    /** La cartella dei codici: è anche la cartella di partenza del terminale. */
+    fun codeDir(context: Context): File = dir(context)
+
     fun list(context: Context): List<String> {
         val d = dir(context)
         if (d.listFiles().isNullOrEmpty()) {
