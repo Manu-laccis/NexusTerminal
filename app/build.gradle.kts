@@ -22,6 +22,13 @@ android {
         }
     }
 
+    // Libreria nativa del terminale (pseudoterminale), da Termux.
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
+
     buildTypes {
         release {
             // Versione non "debuggable": molto più veloce sui telefoni vecchi. Niente riduzione del

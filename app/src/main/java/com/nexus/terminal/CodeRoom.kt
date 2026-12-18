@@ -376,6 +376,7 @@ fun CodeRoomPage(
             }
         } else if (tab == 1) {
             TerminalTab(
+                vm = vm,
                 onEdit = { name ->
                     files = CodeStore.list(context)
                     openFile(name)
