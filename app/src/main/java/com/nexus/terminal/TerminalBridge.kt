@@ -69,8 +69,9 @@ data class FetchPlan(val tool: String, val url: String, val saveAs: String?) {
             if (!address.startsWith("http://") && !address.startsWith("https://")) address = "https://$address"
             // wget salva sempre: se non c'è il nome, si usa l'ultima parte dell'indirizzo.
             if (tool == "wget" && out == null) {
-                out = address.substringBefore('?').trimEnd('/').substringAfterLast('/')
-                    .takeIf { it.isNotBlank() && !it.contains(':') } ?: "index.html"
+                val path = address.substringBefore('?').substringAfter("://").substringAfter('/', "")
+                val name = if (path.isEmpty() || path.endsWith("/")) "" else path.substringAfterLast('/')
+                out = name.ifBlank { "index.html" }
             }
             return FetchPlan(tool, address, out)
         }
