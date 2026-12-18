@@ -56,4 +56,30 @@ class TerminalTest {
         assertEquals("1 < 2 and <b>bold</b>\n", out.text)
         assertTrue(out.events.isEmpty())
     }
+
+    @Test
+    fun curlPrintsAndWgetSaves() {
+        assertEquals(
+            TermCommand.Fetch("curl", "https://example.com", null),
+            TermParser.parse("curl example.com")
+        )
+        assertEquals(
+            TermCommand.Fetch("curl", "https://example.com/a.json", "a.json"),
+            TermParser.parse("curl -s https://example.com/a.json -o a.json")
+        )
+        assertEquals(
+            TermCommand.Fetch("wget", "https://example.com/dir/file.zip?x=1", "file.zip"),
+            TermParser.parse("wget https://example.com/dir/file.zip?x=1")
+        )
+        assertEquals(
+            TermCommand.Fetch("wget", "http://host/x", "mio.txt"),
+            TermParser.parse("wget -O mio.txt http://host/x")
+        )
+    }
+
+    @Test
+    fun curlWithoutAddressShowsUsage() {
+        assertTrue(TermParser.parse("curl") is TermCommand.Usage)
+        assertTrue(TermParser.parse("wget -q") is TermCommand.Usage)
+    }
 }

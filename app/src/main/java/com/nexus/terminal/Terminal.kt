@@ -45,6 +45,8 @@ import kotlinx.coroutines.flow.update
 import java.io.File
 import java.io.IOException
 import java.io.Writer
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
 
 // ------------------------------------------------------------------ comandi
@@ -56,6 +58,8 @@ sealed interface TermCommand {
     data class Python(val file: String) : TermCommand
     data class Node(val file: String) : TermCommand
     data class Edit(val file: String) : TermCommand
+    /** curl (stampa la risposta) e wget (salva su file): solo http e https. */
+    data class Fetch(val tool: String, val url: String, val saveAs: String?) : TermCommand
     data class Usage(val message: String) : TermCommand
     data class Shell(val line: String) : TermCommand
 }
@@ -87,8 +91,35 @@ object TermParser {
                 } else {
                     TermCommand.Edit(arg)
                 }
+            "curl", "wget" -> parseFetch(cmd, parts.drop(1))
             else -> TermCommand.Shell(line)
         }
+    }
+
+    /** curl/wget semplificati: un indirizzo e, se serve, -o/-O con il nome del file. Le altre opzioni si ignorano. */
+    private fun parseFetch(tool: String, args: List<String>): TermCommand {
+        var url: String? = null
+        var out: String? = null
+        var i = 0
+        while (i < args.size) {
+            val a = args[i]
+            val next = args.getOrNull(i + 1)
+            if ((a == "-o" || a == "-O") && next != null && !next.startsWith("-") && !next.startsWith("http")) {
+                out = next
+                i++
+            } else if (!a.startsWith("-") && url == null) {
+                url = a
+            }
+            i++
+        }
+        if (url == null) return TermCommand.Usage("uso: $tool indirizzo" + if (tool == "curl") " [-o file]" else " [-O file]")
+        if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://$url"
+        // wget salva sempre: se non c'è il nome, si usa l'ultima parte dell'indirizzo.
+        if (tool == "wget" && out == null) {
+            out = url.substringBefore('?').trimEnd('/').substringAfterLast('/')
+                .takeIf { it.isNotBlank() && !it.contains(':') } ?: "index.html"
+        }
+        return TermCommand.Fetch(tool, url, out)
     }
 }
 
@@ -139,6 +170,8 @@ class OutputFilter {
 // ------------------------------------------------------------------ sessione
 
 private const val MAX_CHARS = 40_000
+private const val MAX_FETCH_BYTES = 20L * 1024 * 1024
+private const val MAX_PRINT_CHARS = 20_000
 
 private const val HELP_TEXT =
     "Nexus Terminal: shell di Android (sh) con gli strumenti dell'app.\n" +
@@ -147,6 +180,8 @@ private const val HELP_TEXT =
         "  node file.js      esegue un file JavaScript (senza rete)\n" +
         "  edit file         apre il file nell'editor\n" +
         "  sh script.sh      esegue uno script (./script non funziona su Android)\n" +
+        "  curl URL [-o f]   scarica e mostra una pagina (o la salva con -o)\n" +
+        "  wget URL [-O f]   scarica un file nella cartella corrente\n" +
         "  clear             pulisce lo schermo\n" +
         "  CTRL+C            interrompe e riavvia la shell\n" +
         "I file sono nella cartella dei tuoi codici. Non ci sono pacchetti come in Termux.\n"
@@ -272,8 +307,70 @@ class TerminalSession(private val app: Context) {
                     onEdit(name)
                 }
             }
+            is TermCommand.Fetch -> fetch(cmd)
             is TermCommand.Shell -> runShell(cmd.line)
         }
+    }
+
+    private val fetching = AtomicInteger(0)
+
+    /** curl/wget: scarica da internet su un thread a parte, con limiti di tempo e di dimensione. */
+    private fun fetch(cmd: TermCommand.Fetch) {
+        fetching.incrementAndGet()
+        _busy.value = true
+        Thread {
+            try {
+                val conn = (URL(cmd.url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15_000
+                    readTimeout = 20_000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "NexusTerminal/1.3 (Android)")
+                }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    append("${cmd.tool}: errore HTTP $code\n")
+                    return@Thread
+                }
+                val target = cmd.saveAs
+                if (target != null) {
+                    val f = resolve(target)
+                    var total = 0L
+                    conn.inputStream.use { input ->
+                        f.outputStream().use { output ->
+                            val buf = ByteArray(8192)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                total += n
+                                if (total > MAX_FETCH_BYTES) throw IOException("file troppo grande (oltre 20 MB)")
+                                output.write(buf, 0, n)
+                            }
+                        }
+                    }
+                    append("salvato: ${f.name} ($total byte)\n")
+                } else {
+                    val text = conn.inputStream.reader().use { r ->
+                        val buf = CharArray(MAX_PRINT_CHARS)
+                        var n = 0
+                        while (n < MAX_PRINT_CHARS) {
+                            val k = r.read(buf, n, MAX_PRINT_CHARS - n)
+                            if (k < 0) break
+                            n += k
+                        }
+                        String(buf, 0, n)
+                    }
+                    append(text)
+                    if (text.length >= MAX_PRINT_CHARS) append("\n[risposta tagliata: usa -o file per salvarla intera]")
+                    append("\n")
+                }
+            } catch (e: Exception) {
+                val why = e.message ?: e.javaClass.simpleName
+                append("${cmd.tool}: ${if (why.contains("Cleartext", true)) "http non permesso, usa https" else why}\n")
+            } finally {
+                fetching.decrementAndGet()
+                _busy.value = waiting.get() > 0 || fetching.get() > 0
+            }
+        }.start()
     }
 
     private fun runFile(name: String, run: (String) -> Unit) {
