@@ -245,7 +245,23 @@ class FifoSink(private val path: String) {
 internal object PyBridge {
     private fun module(context: Context): PyObject {
         if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
+        if (!libReady) {
+            // I pacchetti installati con pkg stanno in questa cartella: da qui in poi Python li trova.
+            val lib = File(context.filesDir, "pylib").apply { mkdirs() }
+            Python.getInstance().getModule("pkgmgr").callAttr("setup", lib.path)
+            libReady = true
+        }
         return Python.getInstance().getModule("runner")
+    }
+
+    @Volatile
+    private var libReady = false
+
+    fun pkg(context: Context, args: List<String>, sink: FifoSink): Int {
+        module(context)
+        val lib = File(context.filesDir, "pylib").path
+        return Python.getInstance().getModule("pkgmgr")
+            .callAttr("run", args.joinToString(BridgeRequest.US.toString()), lib, sink).toInt()
     }
 
     /** Avvia Python in anticipo, così il primo comando non aspetta. */
@@ -417,6 +433,7 @@ internal class BridgeCommands(private val context: Context, private val main: Ha
         "ai" -> ai(req, sink)
         "curl", "wget" -> fetch(req, sink)
         "storage" -> storage(sink)
+        "pkg" -> PyBridge.pkg(context, req.args, sink)
         else -> {
             sink.write("nexus: comando sconosciuto: ${req.verb}\n")
             127

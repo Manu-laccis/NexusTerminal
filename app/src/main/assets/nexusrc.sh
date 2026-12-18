@@ -130,9 +130,14 @@ python() {
 python3() { python "$@"; }
 py() { python "$@"; }
 
+pkg() { nx_call pkg "$@"; }
 pip() {
-    echo 'pip: qui i pacchetti Python si aggiungono con l'"'"'app (requests e'"'"' gia'"'"' incluso).'
-    return 1
+    if [ "$1" = install ]; then
+        shift
+        pkg install "$@"
+    else
+        pkg "$@"
+    fi
 }
 
 # ----------------------------------------------------------------------------- JavaScript
@@ -202,6 +207,7 @@ Nexus Terminal - comandi in piu'
   edit file              apre il file nell'editor (solo la cartella del codice)
   ai domanda             chiede all'assistente; con una pipe gli passi anche un file:
                          cat main.py | ai trova l'errore
+  pkg install nome       installa un pacchetto Python puro da PyPI (anche: pkg list, pkg remove)
   curl URL [-o file]     scarica e mostra una pagina (o la salva); funziona anche con le pipe
   wget URL [-O file]     scarica un file nella cartella corrente
   storage                stato dello sblocco OVERDRIVE (file del telefono in /sdcard)

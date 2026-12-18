@@ -13,3 +13,6 @@ raggiungono gli strumenti dell'app: `python` (file, `-c`, console), `node`, `edi
 `cat main.py | ai trova l'errore`), `curl`, `wget` e `storage` (sblocco dei file del telefono, OVERDRIVE).
 Scrivi `nexus` per l'elenco. Non è Termux: non ci sono pacchetti (`apt`/`pkg`) e gli script si lanciano con
 `sh script.sh`. Le licenze delle parti di terze parti sono in `THIRD_PARTY_NOTICES.md`.
+
+`pkg install nome` scarica da PyPI i pacchetti Python puri (senza parti native) e li rende disponibili a `python`.
+I pacchetti di Termux (`apt`) non sono utilizzabili: Android non permette di eseguire programmi scaricati.
