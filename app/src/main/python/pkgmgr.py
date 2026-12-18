@@ -7,13 +7,17 @@ import shutil
 import sys
 import urllib.request
 import zipfile
+import hashlib
 
 MAX_BYTES = 50 * 1024 * 1024
+# Spazio massimo occupato in totale dai pacchetti installati.
+LIMIT_BYTES = 2 * 1024 * 1024 * 1024
 _state = {"lib": None}
 USAGE = (
     "uso: pkg install nome...   installa da PyPI (solo pacchetti Python puri)\n"
     "     pkg remove nome...    rimuove\n"
-    "     pkg list              elenco installati\n"
+    "     pkg list              elenco installati e spazio usato\n"
+    "     pkg status            spazio usato (massimo 2 GB)\n"
 )
 
 
@@ -22,6 +26,27 @@ def setup(libdir):
     _state["lib"] = libdir
     if libdir not in sys.path:
         sys.path.append(libdir)
+
+
+def _fmt(n):
+    if n >= 1024 * 1024 * 1024:
+        return "%.2f GB" % (n / (1024.0 ** 3))
+    if n >= 1024 * 1024:
+        return "%.1f MB" % (n / (1024.0 * 1024))
+    return "%d KB" % (n // 1024)
+
+
+def usage(lib=None):
+    """Byte occupati dai pacchetti installati (tutta la cartella dei pacchetti)."""
+    root = lib or _state["lib"]
+    total = 0
+    for base, _dirs, files in os.walk(root):
+        for f in files:
+            try:
+                total += os.path.getsize(os.path.join(base, f))
+            except OSError:
+                pass
+    return total
 
 
 def _norm(n):
@@ -73,6 +98,10 @@ def _deps(info):
 
 def _extract(zf, lib):
     names = []
+    # Si controlla lo spazio sul contenuto vero (non solo sulla dimensione scaricata).
+    need = sum(i.file_size for i in zf.infolist())
+    if usage(lib) + need > LIMIT_BYTES:
+        raise IOError("spazio finito: pacchetti %s su %s massimi" % (_fmt(usage(lib)), _fmt(LIMIT_BYTES)))
     root = os.path.realpath(lib)
     for n in zf.namelist():
         dest = os.path.realpath(os.path.join(lib, n))
@@ -103,9 +132,17 @@ def install(name, out, seen):
     if wheel is None:
         out.write("pkg: %s ha parti native e qui non si può installare\n" % name)
         return False
+    size = wheel.get("size") or 0
+    if usage() + size > LIMIT_BYTES:
+        out.write("pkg: spazio finito (%s su %s). Rimuovi qualcosa con pkg remove.\n" % (_fmt(usage()), _fmt(LIMIT_BYTES)))
+        return False
     out.write("scarico %s %s...\n" % (name, meta["info"]["version"]))
     try:
-        zf = zipfile.ZipFile(io.BytesIO(_get(wheel["url"])))
+        data = _get(wheel["url"])
+        want = (wheel.get("digests") or {}).get("sha256")
+        if want and hashlib.sha256(data).hexdigest() != want:
+            raise IOError("il file scaricato non corrisponde al controllo di PyPI")
+        zf = zipfile.ZipFile(io.BytesIO(data))
         names = _extract(zf, _state["lib"])
     except Exception as e:
         out.write("pkg: installazione di %s fallita (%s)\n" % (name, e))
@@ -164,6 +201,10 @@ def run(argv_joined, libdir, sink):
         for f in sorted(os.listdir(d)):
             with open(os.path.join(d, f)) as fh:
                 out.write("%s %s\n" % (f[:-5], json.load(fh)["version"]))
+        out.write("spazio: %s su %s\n" % (_fmt(usage()), _fmt(LIMIT_BYTES)))
+        return 0
+    if cmd in ("status", "du"):
+        out.write("pacchetti: %s su %s massimi\n" % (_fmt(usage()), _fmt(LIMIT_BYTES)))
         return 0
     out.write("pkg: comando sconosciuto: %s\n%s" % (cmd, USAGE))
     return 2

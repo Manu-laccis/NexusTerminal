@@ -14,5 +14,5 @@ raggiungono gli strumenti dell'app: `python` (file, `-c`, console), `node`, `edi
 Scrivi `nexus` per l'elenco. Non è Termux: non ci sono pacchetti (`apt`/`pkg`) e gli script si lanciano con
 `sh script.sh`. Le licenze delle parti di terze parti sono in `THIRD_PARTY_NOTICES.md`.
 
-`pkg install nome` scarica da PyPI i pacchetti Python puri (senza parti native) e li rende disponibili a `python`.
+`pkg install nome` scarica da PyPI i pacchetti Python puri (senza parti native) e li rende disponibili a `python`. I pacchetti possono occupare al massimo 2 GB in totale (`pkg status` mostra lo spazio usato) e ogni file scaricato è controllato con l'impronta SHA-256 di PyPI.
 I pacchetti di Termux (`apt`) non sono utilizzabili: Android non permette di eseguire programmi scaricati.
