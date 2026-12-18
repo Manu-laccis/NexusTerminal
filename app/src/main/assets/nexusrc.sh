@@ -184,6 +184,13 @@ ai() {
     nx_call ai "$*"
 }
 
+# ----------------------------------------------------------------------------- rete e file del telefono
+
+curl() { nx_call curl "$@"; }
+wget() { nx_call wget "$@"; }
+storage() { nx_call storage; }
+overdrive() { storage; }
+
 # ----------------------------------------------------------------------------- aiuto
 
 nexus() {
@@ -195,6 +202,10 @@ Nexus Terminal - comandi in piu'
   edit file              apre il file nell'editor (solo la cartella del codice)
   ai domanda             chiede all'assistente; con una pipe gli passi anche un file:
                          cat main.py | ai trova l'errore
+  curl URL [-o file]     scarica e mostra una pagina (o la salva); funziona anche con le pipe
+  wget URL [-O file]     scarica un file nella cartella corrente
+  storage                stato dello sblocco OVERDRIVE (file del telefono in /sdcard)
+  sh script.sh           esegue uno script (./script non funziona su Android)
 Tasti: CTRL+C ferma un programma, CTRL+D esce, frecce e TAB nella barra sotto.
 La cartella di partenza e' quella dei tuoi codici (nell'editor sono gli stessi file).
 EOF
@@ -206,6 +217,11 @@ help() { nexus; }
 if [ -z "$NX_BANNER" ]; then
     NX_BANNER=1
     printf '\033[1mNexus Terminal\033[0m - scrivi \033[1mnexus\033[0m per i comandi\n'
+    if [ "$NEXUS_FILES" = 1 ]; then
+        printf '\033[32mOVERDRIVE attivo\033[0m - i file del telefono sono in /sdcard\n'
+    else
+        printf 'OVERDRIVE bloccato - tocca SBLOCCA in alto per i file del telefono\n'
+    fi
 fi
 
 [ -r "$HOME/.nexus_utente" ] && . "$HOME/.nexus_utente"

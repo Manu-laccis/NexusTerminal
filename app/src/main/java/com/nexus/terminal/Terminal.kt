@@ -1,6 +1,9 @@
 package com.nexus.terminal
 
+import android.Manifest
 import android.view.KeyEvent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -13,7 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -42,6 +48,51 @@ internal fun TerminalTab(vm: AiViewModel, onEdit: (String) -> Unit) {
     val context = LocalContext.current
     val currentOnEdit by rememberUpdatedState(onEdit)
     var startError by remember { mutableStateOf<String?>(null) }
+
+    // OVERDRIVE: accesso ai file del telefono, da concedere come un permesso.
+    var granted by remember { mutableStateOf(FileAccess.isGranted(context)) }
+    var askDialog by remember { mutableStateOf(false) }
+    var hint by remember { mutableStateOf<String?>(null) }
+
+    fun recheckFiles() {
+        val now = FileAccess.isGranted(context)
+        // Una shell già avviata potrebbe non vedere i file: se ne apre una nuova, le altre restano.
+        if (now && !granted) TerminalHub.onFilesUnlocked()
+        granted = now
+    }
+
+    val systemScreen = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        recheckFiles()
+    }
+    val legacyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        recheckFiles()
+    }
+
+    fun unlockFiles() {
+        if (FileAccess.isGranted(context)) {
+            recheckFiles()
+        } else if (FileAccess.needsSystemScreen) {
+            try {
+                systemScreen.launch(FileAccess.settingsIntent(context))
+            } catch (_: Exception) {
+                try {
+                    systemScreen.launch(FileAccess.fallbackIntent())
+                } catch (_: Exception) {
+                    hint = "Impossibile aprire le impostazioni: cerca 'Accesso a tutti i file' tra quelle dell'app."
+                }
+            }
+        } else {
+            legacyPermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
+
+    // La prima volta che si apre il terminale si propone lo sblocco (una volta sola).
+    LaunchedEffect(Unit) {
+        if (!granted && !Prefs.filesAsked(context)) {
+            Prefs.setFilesAsked(context, true)
+            askDialog = true
+        }
+    }
 
     SideEffect { TerminalHub.ai = vm }
     DisposableEffect(Unit) {
@@ -69,7 +120,67 @@ internal fun TerminalTab(vm: AiViewModel, onEdit: (String) -> Unit) {
     val alt by TerminalHub.alt.collectAsState()
     val active = tabs.firstOrNull { it.id == activeId } ?: tabs.firstOrNull()
 
+    if (askDialog) {
+        AlertDialog(
+            onDismissRequest = { askDialog = false },
+            containerColor = Panel,
+            title = { Text("Sblocca OVERDRIVE", color = White) },
+            text = {
+                Text(
+                    "Il terminale potrà leggere, creare, modificare ed eliminare i file del telefono " +
+                        "(Download, Foto, Documenti...). " +
+                        (if (FileAccess.needsSystemScreen) {
+                            "Si aprirà la schermata di Android: attiva l'interruttore di Nexus Terminal e torna indietro. "
+                        } else {
+                            ""
+                        }) +
+                        "Puoi toglierlo quando vuoi dalle impostazioni di Android.",
+                    color = Grey
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askDialog = false
+                    unlockFiles()
+                }) { Text("CONSENTI", color = Red) }
+            },
+            dismissButton = {
+                TextButton(onClick = { askDialog = false }) { Text("ORA NO", color = White) }
+            }
+        )
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(EditorBg)) {
+        // Stato dello sblocco dei file del telefono.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Panel)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                hint ?: (if (granted) "● OVERDRIVE attivo · file del telefono sbloccati"
+                else "○ OVERDRIVE bloccato · file del telefono non accessibili"),
+                color = if (granted) Green else Grey,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                modifier = Modifier.weight(1f)
+            )
+            if (!granted) {
+                Text(
+                    "SBLOCCA",
+                    color = Red,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .clickable { askDialog = true }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                )
+            }
+        }
+
         // Le finestre del terminale.
         Row(
             modifier = Modifier

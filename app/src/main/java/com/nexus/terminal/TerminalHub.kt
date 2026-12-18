@@ -108,6 +108,11 @@ object TerminalHub {
         _activeId.value = sid
     }
 
+    /** Accesso ai file appena concesso: una shell nuova li vede di sicuro. Le altre restano aperte. */
+    fun onFilesUnlocked() {
+        if (appContext != null) newTab()
+    }
+
     fun select(id: Int) {
         if (_tabs.value.any { it.id == id }) _activeId.value = id
     }

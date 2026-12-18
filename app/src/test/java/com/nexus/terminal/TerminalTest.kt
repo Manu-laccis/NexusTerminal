@@ -68,6 +68,30 @@ class TerminalTest {
         assertEquals("/vendor/bin:/system/bin:/system/xbin", TerminalEnv.withSystemPaths("/vendor/bin:/system/bin:/system/xbin"))
     }
 
+    @Test
+    fun curlPrintsAndWgetSaves() {
+        assertEquals(FetchPlan("curl", "https://example.com", null), FetchPlan.parse("curl", listOf("example.com")))
+        assertEquals(
+            FetchPlan("curl", "https://example.com/a.json", "a.json"),
+            FetchPlan.parse("curl", listOf("-s", "https://example.com/a.json", "-o", "a.json"))
+        )
+        assertEquals(
+            FetchPlan("wget", "https://example.com/dir/file.zip?x=1", "file.zip"),
+            FetchPlan.parse("wget", listOf("https://example.com/dir/file.zip?x=1"))
+        )
+        assertEquals(
+            FetchPlan("wget", "http://host/x", "mio.txt"),
+            FetchPlan.parse("wget", listOf("-O", "mio.txt", "http://host/x"))
+        )
+        assertEquals("index.html", FetchPlan.parse("wget", listOf("https://example.com/"))!!.saveAs)
+    }
+
+    @Test
+    fun curlWithoutAddressHasNoPlan() {
+        assertNull(FetchPlan.parse("curl", emptyList()))
+        assertNull(FetchPlan.parse("wget", listOf("-q")))
+    }
+
     private fun rcFile(): File? =
         listOf("src/main/assets/nexusrc.sh", "app/src/main/assets/nexusrc.sh").map { File(it) }.firstOrNull { it.exists() }
 
@@ -92,7 +116,7 @@ class TerminalTest {
         assumeTrue(rc != null && File("/bin/sh").exists())
         val (code, out) = runSh(
             "-c",
-            ". \"\$1\" >/dev/null; for c in python python3 node edit ai nexus help nx_call; do command -v \$c >/dev/null || { echo mancante \$c; exit 1; }; done",
+            ". \"\$1\" >/dev/null; for c in python python3 node edit ai curl wget storage overdrive nexus help nx_call; do command -v \$c >/dev/null || { echo mancante \$c; exit 1; }; done",
             "sh", rc!!.path
         )
         assertEquals(out, 0, code)

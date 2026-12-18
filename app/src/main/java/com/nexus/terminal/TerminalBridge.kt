@@ -13,6 +13,9 @@ import com.chaquo.python.android.AndroidPlatform
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileDescriptor
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -39,6 +42,37 @@ data class BridgeRequest(
             if (f.size < 4 || f[0].isEmpty()) return null
             val sid = f[1].toIntOrNull() ?: return null
             return BridgeRequest(f[0], sid, f[2], f[3], f.drop(4))
+        }
+    }
+}
+
+/** curl/wget semplificati: un indirizzo e, se serve, -o/-O con il nome del file. Le altre opzioni si ignorano. */
+data class FetchPlan(val tool: String, val url: String, val saveAs: String?) {
+    companion object {
+        /** Null se manca l'indirizzo. */
+        fun parse(tool: String, args: List<String>): FetchPlan? {
+            var url: String? = null
+            var out: String? = null
+            var i = 0
+            while (i < args.size) {
+                val a = args[i]
+                val next = args.getOrNull(i + 1)
+                if ((a == "-o" || a == "-O") && next != null && !next.startsWith("-") && !next.startsWith("http")) {
+                    out = next
+                    i++
+                } else if (!a.startsWith("-") && url == null) {
+                    url = a
+                }
+                i++
+            }
+            var address = url ?: return null
+            if (!address.startsWith("http://") && !address.startsWith("https://")) address = "https://$address"
+            // wget salva sempre: se non c'è il nome, si usa l'ultima parte dell'indirizzo.
+            if (tool == "wget" && out == null) {
+                out = address.substringBefore('?').trimEnd('/').substringAfterLast('/')
+                    .takeIf { it.isNotBlank() && !it.contains(':') } ?: "index.html"
+            }
+            return FetchPlan(tool, address, out)
         }
     }
 }
@@ -380,6 +414,8 @@ internal class BridgeCommands(private val context: Context, private val main: Ha
         "nodec" -> nodeInline(req, sink)
         "edit" -> edit(req, sink)
         "ai" -> ai(req, sink)
+        "curl", "wget" -> fetch(req, sink)
+        "storage" -> storage(sink)
         else -> {
             sink.write("nexus: comando sconosciuto: ${req.verb}\n")
             127
@@ -555,6 +591,96 @@ internal class BridgeCommands(private val context: Context, private val main: Ha
         return if (fin != null && fin.isError) 1 else 0
     }
 
+    // ------------------------------------------------------------ rete e file del telefono
+
+    /** curl (mostra la risposta) e wget (salva su file): solo http e https, con limiti di tempo e di dimensione. */
+    private fun fetch(req: BridgeRequest, sink: FifoSink): Int {
+        val plan = FetchPlan.parse(req.verb, req.args)
+        if (plan == null) {
+            val opt = if (req.verb == "curl") " [-o file]" else " [-O file]"
+            sink.write("uso: ${req.verb} indirizzo$opt\n")
+            return 2
+        }
+        var conn: HttpURLConnection? = null
+        sink.onBroken { conn?.disconnect() }
+        var target: File? = null
+        try {
+            val c = (URL(plan.url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 20_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "NexusTerminal/1.3 (Android)")
+            }
+            conn = c
+            val code = c.responseCode
+            if (code !in 200..299) {
+                sink.write("${plan.tool}: errore HTTP $code\n")
+                return 1
+            }
+            val saveAs = plan.saveAs
+            if (saveAs != null) {
+                val f = resolve(req.cwd, saveAs)
+                target = f
+                var total = 0L
+                c.inputStream.use { input ->
+                    f.outputStream().use { output ->
+                        val buf = ByteArray(8192)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > MAX_FETCH_BYTES) throw IOException("file troppo grande (oltre 20 MB)")
+                            if (sink.broken) throw IOException("interrotto")
+                            output.write(buf, 0, n)
+                        }
+                    }
+                }
+                sink.write("salvato: ${f.name} ($total byte)\n")
+            } else {
+                val text = c.inputStream.reader().use { r ->
+                    val buf = CharArray(MAX_PRINT_CHARS)
+                    var n = 0
+                    while (n < MAX_PRINT_CHARS) {
+                        val k = r.read(buf, n, MAX_PRINT_CHARS - n)
+                        if (k < 0) break
+                        n += k
+                    }
+                    String(buf, 0, n)
+                }
+                sink.write(text)
+                if (text.length >= MAX_PRINT_CHARS) sink.write("\n[risposta tagliata: usa -o file per salvarla intera]")
+                sink.write("\n")
+            }
+            return 0
+        } catch (e: Exception) {
+            // Un file salvato a metà non serve a nessuno.
+            if (plan.saveAs != null) target?.delete()
+            val why = e.message ?: e.javaClass.simpleName
+            val text = if (why.contains("Cleartext", true)) "http non permesso, usa https" else why
+            sink.write("${plan.tool}: $text\n")
+            return 1
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    /** Stato dell'accesso ai file del telefono (l'"OVERDRIVE" della barra in alto). */
+    private fun storage(sink: FifoSink): Int {
+        return if (FileAccess.isGranted(context)) {
+            sink.write(
+                "OVERDRIVE attivo: la shell può leggere e scrivere nei file del telefono.\n" +
+                    "Prova: cd ${FileAccess.ROOT} && ls   (se vedi un errore, apri una nuova finestra con +)\n"
+            )
+            0
+        } else {
+            sink.write(
+                "OVERDRIVE bloccato: i file del telefono non sono accessibili.\n" +
+                    "Tocca SBLOCCA nella barra in alto per consentire l'accesso.\n"
+            )
+            1
+        }
+    }
+
     // ------------------------------------------------------------ utilità
 
     private fun <T> onMain(block: () -> T): T {
@@ -605,6 +731,8 @@ internal class BridgeCommands(private val context: Context, private val main: Ha
 
     private companion object {
         const val MAX_FILE = 2L * 1024 * 1024
+        const val MAX_FETCH_BYTES = 20L * 1024 * 1024
+        const val MAX_PRINT_CHARS = 100_000
         const val AI_INPUT_MAX = 12_000
     }
 }

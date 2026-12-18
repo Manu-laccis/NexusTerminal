@@ -44,14 +44,15 @@ object TerminalEnv {
             "NEXUS_RSP" to rspFile(ipc, sid).path,
             "NEXUS_ST" to stFile(ipc, sid).path,
             "NEXUS_SID" to sid.toString(),
-            "NEXUS_CODE" to CodeStore.codeDir(context).path
+            "NEXUS_CODE" to CodeStore.codeDir(context).path,
+            "NEXUS_FILES" to (if (FileAccess.isGranted(context)) "1" else "0")
         )
         return merge(System.getenv(), extra)
     }
 
     /**
      * Unisce l'ambiente dell'app con le variabili del terminale. Toglie quelle che farebbero
-     * partire la shell con librerie dell'app, e mette le cartelle dei comandi di Android in testa a PATH.
+     * partire la shell con librerie dell'app, e si assicura che in PATH ci siano le cartelle dei comandi di Android.
      */
     fun merge(base: Map<String, String>, extra: Map<String, String>): Array<String> {
         val env = LinkedHashMap<String, String>()
