@@ -10,6 +10,7 @@ object Prefs {
     private const val ACCENT = "accent_color"
     private const val ANIMATIONS = "animations"
     private const val SNAKE_BEST = "snake_best"
+    private const val FILES_ASKED = "files_asked"
 
     private fun sp(context: Context) =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -47,5 +48,12 @@ object Prefs {
 
     fun setSnakeBest(context: Context, value: Int) {
         sp(context).edit().putInt(SNAKE_BEST, value).apply()
+    }
+
+    /** Il terminale ha già proposto lo sblocco dei file (lo fa una volta sola da solo). */
+    fun filesAsked(context: Context): Boolean = sp(context).getBoolean(FILES_ASKED, false)
+
+    fun setFilesAsked(context: Context, value: Boolean) {
+        sp(context).edit().putBoolean(FILES_ASKED, value).apply()
     }
 }

@@ -1,6 +1,9 @@
 package com.nexus.terminal
 
+import android.Manifest
 import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -18,7 +21,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -27,6 +32,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -60,6 +66,8 @@ sealed interface TermCommand {
     data class Edit(val file: String) : TermCommand
     /** curl (stampa la risposta) e wget (salva su file): solo http e https. */
     data class Fetch(val tool: String, val url: String, val saveAs: String?) : TermCommand
+    /** storage / overdrive: stato dell'accesso ai file del telefono. */
+    data object Storage : TermCommand
     data class Usage(val message: String) : TermCommand
     data class Shell(val line: String) : TermCommand
 }
@@ -73,6 +81,7 @@ object TermParser {
         return when (cmd) {
             "clear", "cls" -> if (parts.size == 1) TermCommand.Clear else TermCommand.Shell(line)
             "help" -> TermCommand.Help
+            "storage", "overdrive" -> if (parts.size == 1) TermCommand.Storage else TermCommand.Shell(line)
             "python", "python3", "py" ->
                 if (arg == null || arg.startsWith("-")) {
                     TermCommand.Usage("uso: python file.py")
@@ -179,6 +188,8 @@ private const val HELP_TEXT =
         "  python file.py    esegue un file Python\n" +
         "  node file.js      esegue un file JavaScript (senza rete)\n" +
         "  edit file         apre il file nell'editor\n" +
+        "  storage           stato dell'accesso ai file del telefono (OVERDRIVE)\n" +
+        "  cd /sdcard        i file del telefono: Download, DCIM, Documents (dopo lo sblocco)\n" +
         "  sh script.sh      esegue uno script (./script non funziona su Android)\n" +
         "  curl URL [-o f]   scarica e mostra una pagina (o la salva con -o)\n" +
         "  wget URL [-O f]   scarica un file nella cartella corrente\n" +
@@ -291,6 +302,7 @@ class TerminalSession(private val app: Context) {
         when (val cmd = TermParser.parse(line)) {
             TermCommand.Clear -> _text.value = ""
             TermCommand.Help -> append(HELP_TEXT)
+            TermCommand.Storage -> append(storageStatus())
             is TermCommand.Usage -> append(cmd.message + "\n")
             is TermCommand.Python -> runFile(cmd.file) { code ->
                 runPython(app, code) { res -> showResult(res) }
@@ -412,6 +424,37 @@ class TerminalSession(private val app: Context) {
         }
     }
 
+    private fun storageStatus(): String =
+        if (FileAccess.isGranted(app)) {
+            "OVERDRIVE attivo: la shell può leggere e scrivere nei file del telefono.\n" +
+                "Prova: cd ${FileAccess.ROOT} && ls\n"
+        } else {
+            "OVERDRIVE bloccato: i file del telefono non sono accessibili.\n" +
+                "Tocca SBLOCCA nella barra in alto per consentire l'accesso.\n"
+        }
+
+    /** Scrive una riga di avviso nel terminale. */
+    fun notice(message: String) {
+        if (!_text.value.endsWith("\n") && _text.value.isNotEmpty()) append("\n")
+        append(message + "\n")
+    }
+
+    /**
+     * Accesso ai file appena concesso: la shell già avviata va riavviata in silenzio, così al
+     * prossimo comando parte una nuova shell che vede anche /sdcard (resta nella stessa cartella).
+     */
+    fun onFilesUnlocked() {
+        synchronized(lock) {
+            process?.let {
+                process = null
+                it.destroyForcibly()
+            }
+            waiting.set(0)
+            _busy.value = fetching.get() > 0
+        }
+        notice("OVERDRIVE attivo: ora la shell vede i file del telefono. Prova: cd ${FileAccess.ROOT} && ls")
+    }
+
     /** CTRL+C: ferma il comando in corso. La shell riparte da sola al prossimo comando, nella stessa cartella. */
     fun interrupt() {
         synchronized(lock) {
@@ -451,6 +494,49 @@ internal fun TerminalTab(onEdit: (String) -> Unit) {
     var histPos by remember { mutableIntStateOf(-1) }
     val scroll = rememberScrollState()
 
+    // OVERDRIVE: accesso ai file del telefono, da concedere come un permesso.
+    var granted by remember { mutableStateOf(FileAccess.isGranted(context)) }
+    var askDialog by remember { mutableStateOf(false) }
+
+    fun recheckFiles() {
+        val now = FileAccess.isGranted(context)
+        if (now && !granted) session.onFilesUnlocked()
+        granted = now
+    }
+
+    val systemScreen = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        recheckFiles()
+    }
+    val legacyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        recheckFiles()
+    }
+
+    fun unlockFiles() {
+        if (FileAccess.isGranted(context)) {
+            recheckFiles()
+        } else if (FileAccess.needsSystemScreen) {
+            try {
+                systemScreen.launch(FileAccess.settingsIntent(context))
+            } catch (_: Exception) {
+                try {
+                    systemScreen.launch(FileAccess.fallbackIntent())
+                } catch (_: Exception) {
+                    session.notice("Impossibile aprire le impostazioni: cerca 'Accesso a tutti i file' tra le impostazioni dell'app.")
+                }
+            }
+        } else {
+            legacyPermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
+
+    // La prima volta che si apre il terminale si propone lo sblocco (una volta sola).
+    LaunchedEffect(Unit) {
+        if (!granted && !Prefs.filesAsked(context)) {
+            Prefs.setFilesAsked(context, true)
+            askDialog = true
+        }
+    }
+
     // Quando arriva altro testo si scende in fondo.
     LaunchedEffect(scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
 
@@ -458,6 +544,7 @@ internal fun TerminalTab(onEdit: (String) -> Unit) {
         val line = input
         input = ""
         histPos = -1
+        recheckFiles()
         session.submit(line, context, onEdit)
     }
 
@@ -468,7 +555,66 @@ internal fun TerminalTab(onEdit: (String) -> Unit) {
         input = if (histPos < 0) "" else h[h.size - 1 - histPos]
     }
 
+    if (askDialog) {
+        AlertDialog(
+            onDismissRequest = { askDialog = false },
+            containerColor = Panel,
+            title = { Text("Sblocca OVERDRIVE", color = White) },
+            text = {
+                Text(
+                    "Il terminale potrà leggere, creare, modificare ed eliminare i file del telefono " +
+                        "(Download, Foto, Documenti...). " +
+                        (if (FileAccess.needsSystemScreen) {
+                            "Si aprirà la schermata di Android: attiva l'interruttore di Nexus Terminal e torna indietro. "
+                        } else {
+                            ""
+                        }) +
+                        "Puoi toglierlo quando vuoi dalle impostazioni di Android.",
+                    color = Grey
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askDialog = false
+                    unlockFiles()
+                }) { Text("CONSENTI", color = Red) }
+            },
+            dismissButton = {
+                TextButton(onClick = { askDialog = false }) { Text("ORA NO", color = White) }
+            }
+        )
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(EditorBg)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Panel)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                if (granted) "● OVERDRIVE attivo · file del telefono sbloccati"
+                else "○ OVERDRIVE bloccato · file del telefono non accessibili",
+                color = if (granted) Green else Grey,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                modifier = Modifier.weight(1f)
+            )
+            if (!granted) {
+                Text(
+                    "SBLOCCA",
+                    color = Red,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .clickable { askDialog = true }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                )
+            }
+        }
+
         Box(
             modifier = Modifier
                 .weight(1f)

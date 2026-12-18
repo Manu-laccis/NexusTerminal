@@ -82,4 +82,12 @@ class TerminalTest {
         assertTrue(TermParser.parse("curl") is TermCommand.Usage)
         assertTrue(TermParser.parse("wget -q") is TermCommand.Usage)
     }
+
+    @Test
+    fun storageAndOverdriveShowTheFileAccessState() {
+        assertEquals(TermCommand.Storage, TermParser.parse("storage"))
+        assertEquals(TermCommand.Storage, TermParser.parse(" overdrive "))
+        // con argomenti resta un comando di shell normale
+        assertTrue(TermParser.parse("storage -h") is TermCommand.Shell)
+    }
 }
