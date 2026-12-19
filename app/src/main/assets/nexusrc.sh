@@ -208,7 +208,6 @@ Nexus Terminal - comandi in piu'
   ai domanda             chiede all'assistente; con una pipe gli passi anche un file:
                          cat main.py | ai trova l'errore
   pkg install nome       installa un pacchetto Python puro da PyPI (anche: pkg list, pkg remove)
-  pkg status             spazio usato dai pacchetti (massimo 2 GB)
   curl URL [-o file]     scarica e mostra una pagina (o la salva); funziona anche con le pipe
   wget URL [-O file]     scarica un file nella cartella corrente
   storage                stato dello sblocco OVERDRIVE (file del telefono in /sdcard)
