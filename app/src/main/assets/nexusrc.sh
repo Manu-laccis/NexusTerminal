@@ -242,6 +242,20 @@ ai() {
     nx_call ai "$*"
 }
 
+# Scorciatoie con l'assistente: explain file, fix file, review file
+nx_ai_file() {
+    _nx_q=$1
+    shift
+    if [ $# -lt 1 ] || [ ! -f "$1" ]; then
+        echo "uso: $_nx_name file" >&2
+        return 2
+    fi
+    cat "$1" | ai "$_nx_q"
+}
+explain() { _nx_name=explain nx_ai_file "Spiega cosa fa questo codice, in modo breve." "$@"; }
+fix() { _nx_name=fix nx_ai_file "Trova gli errori e mostra il codice corretto." "$@"; }
+review() { _nx_name=review nx_ai_file "Fai una revisione: problemi, rischi e miglioramenti, in breve." "$@"; }
+
 # ----------------------------------------------------------------------------- rete e file del telefono
 
 curl() { nx_call curl "$@"; }
@@ -543,6 +557,7 @@ Nexus Terminal - comandi in piu'
   edit file              apre il file nell'editor (solo la cartella del codice)
   ai domanda             chiede all'assistente; con una pipe gli passi anche un file:
                          cat main.py | ai trova l'errore
+  explain|fix|review file  l'assistente legge il file e risponde (come: cat file | ai ...)
   pkg install nome       installa un pacchetto Python puro da PyPI (anche: pkg list, pkg remove)
   curl URL [-o file]     scarica e mostra una pagina (o la salva); funziona anche con le pipe
   wget URL [-O file]     scarica un file nella cartella corrente
