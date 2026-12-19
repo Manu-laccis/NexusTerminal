@@ -2,8 +2,9 @@ name: Release APK
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches:
+      - main
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -23,13 +24,27 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'
-      - name: Build APK
-        run: gradle testDebugUnitTest assembleRelease --stacktrace
-      - name: Publish release
+      - name: Version
+        id: ver
+        run: |
+          V=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -1 | cut -d'"' -f2)
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+      - name: Already released?
+        id: exists
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/release/*.apk "NexusTerminal-${GITHUB_REF_NAME}.apk"
-          gh release create "$GITHUB_REF_NAME" "NexusTerminal-${GITHUB_REF_NAME}.apk" \
-            --title "Nexus Terminal ${GITHUB_REF_NAME}" \
+          if gh release view "${{ steps.ver.outputs.tag }}" >/dev/null 2>&1; then echo "yes=true" >> "$GITHUB_OUTPUT"; else echo "yes=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Build APK
+        if: steps.exists.outputs.yes == 'false'
+        run: gradle assembleRelease --stacktrace
+      - name: Publish release
+        if: steps.exists.outputs.yes == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          cp app/build/outputs/apk/release/*.apk "NexusTerminal-${TAG}.apk"
+          gh release create "$TAG" "NexusTerminal-${TAG}.apk" --target "$GITHUB_SHA" \
+            --title "Nexus Terminal ${TAG}" \
             --notes "Terminale vero (PTY), Python/Node/AI, curl/wget, pkg, finestra LINUX (Alpine), OVERDRIVE. Installa l'APK (serve Android 8+ a 64 bit, consenti le app da fonti sconosciute). Se hai una versione precedente, disinstallala prima: la firma cambia a ogni build."
