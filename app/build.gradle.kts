@@ -54,6 +54,10 @@ android {
     }
 
     packaging {
+        // proot (Alpine) sta tra le librerie native e deve essere estratto su disco per poterlo eseguire.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }

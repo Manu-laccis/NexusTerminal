@@ -44,6 +44,7 @@ object TerminalEnv {
             "NEXUS_RSP" to rspFile(ipc, sid).path,
             "NEXUS_ST" to stFile(ipc, sid).path,
             "NEXUS_SID" to sid.toString(),
+            "NEXUS_LIB" to context.applicationInfo.nativeLibraryDir,
             "NEXUS_CODE" to CodeStore.codeDir(context).path,
             "NEXUS_FILES" to (if (FileAccess.isGranted(context)) "1" else "0")
         )

@@ -16,3 +16,9 @@ Scrivi `nexus` per l'elenco. Non è Termux: non ci sono pacchetti (`apt`/`pkg`) 
 
 `pkg install nome` scarica da PyPI i pacchetti Python puri (senza parti native) e li rende disponibili a `python`. Ogni file scaricato è controllato con l'impronta SHA-256 di PyPI.
 I pacchetti di Termux (`apt`) non sono utilizzabili: Android non permette di eseguire programmi scaricati.
+
+### Alpine (sperimentale)
+`alpine install` scarica un piccolo Linux (Alpine, circa 4 MB, impronta SHA-256 controllata) in una cartella dell'app;
+`alpine` apre la sua shell e dentro si installano programmi veri con `apk add` (git, vim, gcc...). Funziona con
+[proot](https://proot-me.github.io/) inserito nell'APK come libreria nativa, perché Android vieta di eseguire
+file scaricati. Non è verificato su tutti i telefoni: se Android lo blocca, il resto dell'app non cambia.

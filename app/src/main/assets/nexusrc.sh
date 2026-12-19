@@ -196,6 +196,121 @@ wget() { nx_call wget "$@"; }
 storage() { nx_call storage; }
 overdrive() { storage; }
 
+# ----------------------------------------------------------------------------- Alpine Linux (sperimentale)
+
+# Un piccolo Linux (Alpine) dentro l'app, eseguito con proot. Dentro si installano programmi veri con apk.
+NX_ALPINE="$HOME/alpine"
+NX_ALPINE_URL="https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/aarch64"
+
+nx_alpine_ready() { [ -e "$NX_ALPINE/bin/busybox" ]; }
+
+nx_alpine_install() {
+    if nx_alpine_ready; then
+        echo "alpine: gia' installato. Scrivi: alpine"
+        return 0
+    fi
+    _nx_t="$TMPDIR/alpine-dl"
+    rm -rf "$_nx_t"
+    mkdir -p "$_nx_t" || return 1
+    echo "alpine: cerco l'ultima versione..."
+    wget "$NX_ALPINE_URL/latest-releases.yaml" -O "$_nx_t/latest.yaml"
+    _nx_f=$(grep -o 'alpine-minirootfs-[0-9][0-9.]*-aarch64\.tar\.gz' "$_nx_t/latest.yaml" 2>/dev/null | head -1)
+    if [ -z "$_nx_f" ]; then
+        echo "alpine: versione non trovata (rete assente?)" >&2
+        rm -rf "$_nx_t"
+        return 1
+    fi
+    echo "alpine: scarico $_nx_f"
+    wget "$NX_ALPINE_URL/$_nx_f" -O "$_nx_t/$_nx_f"
+    if [ ! -s "$_nx_t/$_nx_f" ]; then
+        echo "alpine: download non riuscito" >&2
+        rm -rf "$_nx_t"
+        return 1
+    fi
+    _nx_sum=$(sed -n "/iso: $_nx_f/,/sha256:/p" "$_nx_t/latest.yaml" | grep 'sha256:' | head -1 | sed 's/.*sha256: *//')
+    if [ -n "$_nx_sum" ] && command -v sha256sum >/dev/null 2>&1; then
+        _nx_got=$(sha256sum "$_nx_t/$_nx_f" | cut -d' ' -f1)
+        if [ "$_nx_got" != "$_nx_sum" ]; then
+            echo "alpine: il file scaricato non e' valido (impronta diversa), annullato" >&2
+            rm -rf "$_nx_t"
+            return 1
+        fi
+        echo "alpine: impronta SHA-256 controllata"
+    else
+        echo "alpine: impronta non controllabile, procedo senza"
+    fi
+    echo "alpine: estraggo..."
+    rm -rf "$NX_ALPINE"
+    mkdir -p "$NX_ALPINE"
+    (gzip -dc "$_nx_t/$_nx_f" | tar -xf - -C "$NX_ALPINE") >/dev/null 2>&1
+    nx_alpine_ready || tar -xzf "$_nx_t/$_nx_f" -C "$NX_ALPINE" >/dev/null 2>&1
+    if ! nx_alpine_ready; then
+        echo "alpine: estrazione non riuscita" >&2
+        rm -rf "$_nx_t"
+        return 1
+    fi
+    mkdir -p "$NX_ALPINE/etc" "$NX_ALPINE/tmp" "$NX_ALPINE/proc" "$NX_ALPINE/sys" "$NX_ALPINE/dev" "$NX_ALPINE/root" "$NX_ALPINE/sdcard"
+    printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > "$NX_ALPINE/etc/resolv.conf"
+    rm -rf "$_nx_t"
+    echo "alpine: installato. Scrivi: alpine   (poi, dentro: apk add git)"
+}
+
+# Esegue un comando dentro Alpine (senza argomenti apre una shell).
+nx_alpine_run() {
+    if ! nx_alpine_ready; then
+        echo "alpine: non installato. Scrivi: alpine install" >&2
+        return 1
+    fi
+    if [ ! -f "$NEXUS_LIB/libproot.so" ]; then
+        echo "alpine: proot non trovato in questa versione dell'app" >&2
+        return 1
+    fi
+    [ $# -eq 0 ] && set -- /bin/sh -l
+    if ls /storage/emulated/0 >/dev/null 2>&1; then
+        (
+            export PROOT_LOADER="$NEXUS_LIB/libproot-loader.so" PROOT_TMP_DIR="$TMPDIR" PROOT_NO_SECCOMP=1
+            exec "$NEXUS_LIB/libproot.so" --link2symlink --kill-on-exit -0 -r "$NX_ALPINE" \
+                -b /dev -b /proc -b /sys -b /storage/emulated/0:/sdcard -w /root \
+                /usr/bin/env -i HOME=/root TERM="${TERM:-xterm-256color}" LANG=C.UTF-8 \
+                PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$@"
+        )
+    else
+        (
+            export PROOT_LOADER="$NEXUS_LIB/libproot-loader.so" PROOT_TMP_DIR="$TMPDIR" PROOT_NO_SECCOMP=1
+            exec "$NEXUS_LIB/libproot.so" --link2symlink --kill-on-exit -0 -r "$NX_ALPINE" \
+                -b /dev -b /proc -b /sys -w /root \
+                /usr/bin/env -i HOME=/root TERM="${TERM:-xterm-256color}" LANG=C.UTF-8 \
+                PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$@"
+        )
+    fi
+    _nx_rc=$?
+    if [ "$_nx_rc" = 126 ]; then
+        echo "alpine: Android ha bloccato proot su questo telefono (codice 126)" >&2
+    fi
+    return "$_nx_rc"
+}
+
+alpine() {
+    case $1 in
+        install) nx_alpine_install ;;
+        remove)
+            chmod -R u+rwX "$NX_ALPINE" 2>/dev/null
+            rm -rf "$NX_ALPINE" && echo "alpine: rimosso"
+            ;;
+        status)
+            if nx_alpine_ready; then
+                echo "alpine: installato ($(du -sh "$NX_ALPINE" 2>/dev/null | cut -f1))"
+            else
+                echo "alpine: non installato"
+            fi
+            ;;
+        -h | --help | help)
+            echo 'uso: alpine install | alpine | alpine comando... | alpine status | alpine remove'
+            ;;
+        *) nx_alpine_run "$@" ;;
+    esac
+}
+
 # ----------------------------------------------------------------------------- aiuto
 
 nexus() {
@@ -211,6 +326,8 @@ Nexus Terminal - comandi in piu'
   curl URL [-o file]     scarica e mostra una pagina (o la salva); funziona anche con le pipe
   wget URL [-O file]     scarica un file nella cartella corrente
   storage                stato dello sblocco OVERDRIVE (file del telefono in /sdcard)
+  alpine install         (sperimentale) scarica un piccolo Linux Alpine dentro l'app
+  alpine                 apre la shell di Alpine; dentro: apk add git, apk add vim ...
   sh script.sh           esegue uno script (./script non funziona su Android)
 Tasti: CTRL+C ferma un programma, CTRL+D esce, frecce e TAB nella barra sotto.
 La cartella di partenza e' quella dei tuoi codici (nell'editor sono gli stessi file).
