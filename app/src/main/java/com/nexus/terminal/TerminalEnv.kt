@@ -28,10 +28,10 @@ object TerminalEnv {
     }
 
     /** Le variabili d'ambiente della shell di una finestra del terminale. */
-    fun environment(context: Context, sid: Int): Array<String> {
+    fun environment(context: Context, sid: Int, autorun: String? = null): Array<String> {
         val home = home(context)
         val ipc = ipcDir(context)
-        val extra = linkedMapOf(
+        val extra = linkedMapOf<String, String>(
             "TERM" to "xterm-256color",
             "COLORTERM" to "truecolor",
             "LANG" to "en_US.UTF-8",
@@ -48,7 +48,54 @@ object TerminalEnv {
             "NEXUS_CODE" to CodeStore.codeDir(context).path,
             "NEXUS_FILES" to (if (FileAccess.isGranted(context)) "1" else "0")
         )
+        if (autorun != null) extra["NEXUS_AUTORUN"] = autorun
         return merge(System.getenv(), extra)
+    }
+
+    // ------------------------------------------------------------ Linux (Alpine con proot)
+
+    fun alpineDir(context: Context) = File(home(context), "alpine")
+
+    fun alpineReady(context: Context) = File(alpineDir(context), "bin/busybox").exists()
+
+    fun prootFile(context: Context) = File(context.applicationInfo.nativeLibraryDir, "libproot.so")
+
+    /** Gli argomenti di proot per aprire direttamente una shell di Alpine (argv[0] è "proot"). */
+    fun linuxArgs(context: Context, sdcard: Boolean): Array<String> {
+        val a = mutableListOf(
+            "proot", "--link2symlink", "--kill-on-exit", "-0", "-r", alpineDir(context).path,
+            "-b", "/dev", "-b", "/proc", "-b", "/sys",
+            "-b", "${CodeStore.codeDir(context).path}:/root/code"
+        )
+        if (sdcard) a += listOf("-b", "/storage/emulated/0:/sdcard")
+        a += listOf(
+            "-w", "/root", "/usr/bin/env", "-i", "HOME=/root", "TERM=xterm-256color", "COLORTERM=truecolor",
+            "LANG=C.UTF-8", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "/bin/sh", "-l"
+        )
+        return a.toTypedArray()
+    }
+
+    fun linuxEnvironment(context: Context): Array<String> = merge(
+        System.getenv(),
+        mapOf(
+            "HOME" to home(context).path,
+            "TMPDIR" to context.cacheDir.path,
+            "PROOT_LOADER" to File(context.applicationInfo.nativeLibraryDir, "libproot-loader.so").path,
+            "PROOT_TMP_DIR" to context.cacheDir.path,
+            "PROOT_NO_SECCOMP" to "1"
+        )
+    )
+
+    /** Prompt e alias dentro Alpine (letto dal login della shell di Alpine). */
+    fun writeAlpineProfile(context: Context) {
+        val dir = File(alpineDir(context), "etc/profile.d")
+        dir.mkdirs()
+        File(dir, "nexus.sh").writeText(
+            "export PS1='nexus:\\w\\$ '\n" +
+                "export EDITOR=vi\n" +
+                "alias ll='ls -la'\n" +
+                "[ -z \"\$NX_MOTD\" ] && NX_MOTD=1 && echo 'Alpine Linux in Nexus Terminal - apk add git bash vim openssh python3 nodejs ...  |  /root/code = i tuoi file, /sdcard = telefono'\n"
+        )
     }
 
     /**
