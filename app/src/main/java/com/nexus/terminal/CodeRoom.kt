@@ -247,6 +247,10 @@ fun CodeRoomPage(
                 save()
                 tab = 1
             }
+            TabButton("FILE", tab == 3, Modifier.weight(1f)) {
+                save()
+                tab = 3
+            }
             TabButton("ASSISTENTE", tab == 2, Modifier.weight(1f)) {
                 save()
                 tab = 2
@@ -377,6 +381,14 @@ fun CodeRoomPage(
         } else if (tab == 1) {
             TerminalTab(
                 vm = vm,
+                onEdit = { name ->
+                    files = CodeStore.list(context)
+                    openFile(name)
+                    tab = 0
+                }
+            )
+        } else if (tab == 3) {
+            ExplorerTab(
                 onEdit = { name ->
                     files = CodeStore.list(context)
                     openFile(name)
@@ -717,7 +729,7 @@ private fun TabButton(
             label,
             color = if (selected) Red else Grey,
             fontWeight = FontWeight.Bold,
-            fontSize = 13.sp
+            fontSize = 12.sp
         )
         Spacer(Modifier.height(10.dp))
         Box(

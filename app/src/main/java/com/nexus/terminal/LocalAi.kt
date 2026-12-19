@@ -659,10 +659,13 @@ object CodeStore {
 
     fun list(context: Context): List<String> {
         val d = dir(context)
-        if (d.listFiles().isNullOrEmpty()) {
+        // Solo file: le cartelle (create dal terminale o dall'Esplora file) non sono file dell'editor.
+        val files = d.listFiles().orEmpty().filter { it.isFile }
+        if (files.isEmpty()) {
             File(d, "hello.py").writeText(SAMPLE)
+            return listOf("hello.py")
         }
-        return d.listFiles().orEmpty().map { it.name }.sorted()
+        return files.map { it.name }.sorted()
     }
 
     fun read(context: Context, name: String): String {

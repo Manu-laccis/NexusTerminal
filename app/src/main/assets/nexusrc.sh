@@ -6,17 +6,66 @@ NX_US=$(printf '\037')
 
 # ----------------------------------------------------------------------------- prompt
 
-nx_ps() {
+# Tema del prompt: win (stile cmd, C:\Nexus\Code>) oppure nexus (classico). Si cambia con: tema win | tema nexus
+[ -r "$HOME/.nexus_tema" ] && NX_THEME=$(cat "$HOME/.nexus_tema")
+case $NX_THEME in win | nexus) ;; *) NX_THEME=win ;; esac
+
+nx_ps_nexus() {
     case $PWD in
-        "$NEXUS_CODE") printf 'code' ;;
-        "$HOME") printf '~' ;;
-        "$NEXUS_CODE"/*) printf 'code/%s' "${PWD#"$NEXUS_CODE"/}" ;;
-        "$HOME"/*) printf '~/%s' "${PWD#"$HOME"/}" ;;
-        *) printf '%s' "$PWD" ;;
+        "$NEXUS_CODE") printf 'nexus:code $ ' ;;
+        "$HOME") printf 'nexus:~ $ ' ;;
+        "$NEXUS_CODE"/*) printf 'nexus:code/%s $ ' "${PWD#"$NEXUS_CODE"/}" ;;
+        "$HOME"/*) printf 'nexus:~/%s $ ' "${PWD#"$HOME"/}" ;;
+        *) printf 'nexus:%s $ ' "$PWD" ;;
     esac
 }
 
-PS1='nexus:$(nx_ps) $ '
+# Percorso in stile Windows: il codice e' C:\Nexus\Code, la casa C:\Users\Nexus, il telefono D:\
+nx_ps_win() {
+    _nx_d=$PWD
+    _nx_pre=''
+    case $_nx_d in
+        "$NEXUS_CODE" | "$NEXUS_CODE"/*)
+            _nx_pre='C:\Nexus\Code'
+            _nx_d=${_nx_d#"$NEXUS_CODE"}
+            ;;
+        "$HOME" | "$HOME"/*)
+            _nx_pre='C:\Users\Nexus'
+            _nx_d=${_nx_d#"$HOME"}
+            ;;
+        /sdcard | /sdcard/*)
+            _nx_pre='D:'
+            _nx_d=${_nx_d#/sdcard}
+            ;;
+        /storage/emulated/0 | /storage/emulated/0/*)
+            _nx_pre='D:'
+            _nx_d=${_nx_d#/storage/emulated/0}
+            ;;
+    esac
+    _nx_d=$(printf '%s' "$_nx_d" | tr / '\\')
+    if [ "$_nx_pre" = 'D:' ] && [ -z "$_nx_d" ]; then _nx_d='\'; fi
+    if [ -z "$_nx_pre" ] && [ -z "$_nx_d" ]; then _nx_d='\'; fi
+    printf '%s%s>' "$_nx_pre" "$_nx_d"
+}
+
+nx_ps() {
+    if [ "$NX_THEME" = nexus ]; then nx_ps_nexus; else nx_ps_win; fi
+}
+
+tema() {
+    case $1 in
+        win | windows | cmd) NX_THEME=win ;;
+        nexus | classico) NX_THEME=nexus ;;
+        *)
+            echo "uso: tema win | tema nexus   (ora: $NX_THEME)"
+            return 0
+            ;;
+    esac
+    echo "$NX_THEME" > "$HOME/.nexus_tema"
+}
+
+PS1='$(nx_ps)'
+
 
 # ----------------------------------------------------------------------------- comodi
 
@@ -196,6 +245,110 @@ wget() { nx_call wget "$@"; }
 storage() { nx_call storage; }
 overdrive() { storage; }
 
+# ----------------------------------------------------------------------------- comandi in stile Windows
+
+# Toglie dagli argomenti le opzioni alla Windows (/y /q /s ...) e lancia il comando di Android.
+nx_win() {
+    _nx_c=$1
+    shift
+    _nx_n=$#
+    while [ "$_nx_n" -gt 0 ]; do
+        _nx_a=$1
+        shift
+        _nx_n=$((_nx_n - 1))
+        case $_nx_a in
+            /[a-zA-Z]) ;;
+            *) set -- "$@" "$_nx_a" ;;
+        esac
+    done
+    "$_nx_c" "$@"
+}
+
+alias cd..='cd ..'
+chdir() { cd "$@"; }
+
+dir() {
+    _nx_p=''
+    _nx_k=l
+    for _nx_a in "$@"; do
+        case $_nx_a in
+            /[bB]) _nx_k=b ;;
+            /[sS]) _nx_k=s ;;
+            /[a-zA-Z]) ;;
+            *) _nx_p=$_nx_a ;;
+        esac
+    done
+    [ -n "$_nx_p" ] || _nx_p=.
+    if [ ! -e "$_nx_p" ]; then
+        echo "File non trovato: $_nx_p" >&2
+        return 1
+    fi
+    case $_nx_k in
+        b) ls -1A "$_nx_p" ;;
+        s) ls -lR "$_nx_p" ;;
+        *)
+            printf ' Cartella di %s\n\n' "$(nx_ps_win | sed 's/>$//')"
+            ls -la "$_nx_p"
+            ;;
+    esac
+}
+
+copy() { nx_win cp "$@"; }
+xcopy() { nx_win cp -r "$@"; }
+move() { nx_win mv "$@"; }
+ren() { nx_win mv "$@"; }
+rename() { nx_win mv "$@"; }
+del() { nx_win rm "$@"; }
+erase() { nx_win rm "$@"; }
+type() { nx_win cat "$@"; }
+md() { nx_win mkdir -p "$@"; }
+rd() {
+    _nx_rr=0
+    for _nx_a in "$@"; do
+        case $_nx_a in /[sS]) _nx_rr=1 ;; esac
+    done
+    if [ "$_nx_rr" = 1 ]; then nx_win rm -rf "$@"; else nx_win rmdir "$@"; fi
+}
+findstr() { nx_win grep "$@"; }
+where() { command -v "$@"; }
+notepad() { edit "$@"; }
+
+tree() {
+    find "${1:-.}" 2>/dev/null | sed -e 's|[^/]*/|  |g'
+}
+
+ver() {
+    echo "Nexus Terminal - Android $(getprop ro.build.version.release 2>/dev/null)"
+}
+
+systeminfo() {
+    echo "Dispositivo:      $(getprop ro.product.manufacturer 2>/dev/null) $(getprop ro.product.model 2>/dev/null)"
+    echo "Android:          $(getprop ro.build.version.release 2>/dev/null) (API $(getprop ro.build.version.sdk 2>/dev/null))"
+    echo "Processore:       $(getprop ro.product.cpu.abi 2>/dev/null)"
+    echo "Memoria totale:   $(grep MemTotal /proc/meminfo 2>/dev/null | sed 's/MemTotal: *//')"
+    echo "Utente:           $(id -un 2>/dev/null)"
+    echo "Cartella codici:  $NEXUS_CODE"
+}
+
+ipconfig() {
+    ifconfig 2>/dev/null || ip addr 2>/dev/null || echo "ipconfig: Android non permette di leggere le informazioni di rete"
+}
+
+tasklist() { ps -A 2>/dev/null || ps; }
+
+taskkill() {
+    _nx_sig=-15
+    for _nx_a in "$@"; do
+        case $_nx_a in /[fF]) _nx_sig=-9 ;; esac
+    done
+    for _nx_a in "$@"; do
+        case $_nx_a in
+            '' | *[!0-9]*) ;;
+            *) kill "$_nx_sig" "$_nx_a" ;;
+        esac
+    done
+}
+
 # ----------------------------------------------------------------------------- Alpine Linux (sperimentale)
 
 # Un piccolo Linux (Alpine) dentro l'app, eseguito con proot. Dentro si installano programmi veri con apk.
@@ -326,6 +479,9 @@ Nexus Terminal - comandi in piu'
   curl URL [-o file]     scarica e mostra una pagina (o la salva); funziona anche con le pipe
   wget URL [-O file]     scarica un file nella cartella corrente
   storage                stato dello sblocco OVERDRIVE (file del telefono in /sdcard)
+  Come in Windows: dir, copy, move, del, ren, type, md, rd /s, tree, cd.., findstr, where, ver,
+                         systeminfo, ipconfig, tasklist, taskkill /PID n, notepad file
+  tema win | nexus       cambia il prompt (C:\Nexus\Code> oppure nexus:code $)
   alpine install         (sperimentale) scarica un piccolo Linux Alpine dentro l'app
   alpine                 apre la shell di Alpine; dentro: apk add git, apk add vim ...
   sh script.sh           esegue uno script (./script non funziona su Android)
@@ -339,7 +495,7 @@ help() { nexus; }
 
 if [ -z "$NX_BANNER" ]; then
     NX_BANNER=1
-    printf '\033[1mNexus Terminal\033[0m - scrivi \033[1mnexus\033[0m per i comandi\n'
+    printf '\033[1mNexus Terminal\033[0m - scrivi \033[1mnexus\033[0m per i comandi (dir, copy, del... come in Windows)\n'
     if [ "$NEXUS_FILES" = 1 ]; then
         printf '\033[32mOVERDRIVE attivo\033[0m - i file del telefono sono in /sdcard\n'
     else
