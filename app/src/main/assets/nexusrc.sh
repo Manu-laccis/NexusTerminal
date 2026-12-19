@@ -67,6 +67,10 @@ tema() {
 PS1='$(nx_ps)'
 
 
+# Frecce su/giu' per la cronologia, TAB per completare (se la shell lo supporta).
+(set -o emacs) 2>/dev/null && set -o emacs
+HISTSIZE=1000
+
 # ----------------------------------------------------------------------------- comodi
 
 alias ll='ls -l'
@@ -457,6 +461,8 @@ nx_here() {
     return "$_nx_hr"
 }
 
+linux() { alpine "$@"; }
+
 alpine() {
     case $1 in
         install) nx_alpine_install ;;
@@ -547,6 +553,7 @@ Nexus Terminal - comandi in piu'
   run script [argomenti] come ./script (che Android non permette): usa la riga #! (python, node, sh, o Alpine)
   awk, less, vi          programmi veri: dopo alpine install girano dentro Alpine
   alpine install         (sperimentale) scarica un piccolo Linux Alpine dentro l'app
+  linux / LINUX          Linux (Alpine) a tutti gli effetti: il tasto LINUX apre una finestra gia' dentro
   alpine                 apre la shell di Alpine; dentro: apk add git, apk add vim ...
   sh script.sh           esegue uno script (./script non funziona su Android)
 Tasti: CTRL+C ferma un programma, CTRL+D esce, frecce e TAB nella barra sotto.
@@ -568,3 +575,13 @@ if [ -z "$NX_BANNER" ]; then
 fi
 
 [ -r "$HOME/.nexus_utente" ] && . "$HOME/.nexus_utente"
+
+# Comando che l'app chiede di eseguire all'avvio della finestra (es. installare Alpine).
+if [ -n "$NEXUS_AUTORUN" ]; then
+    _nx_auto=$NEXUS_AUTORUN
+    unset NEXUS_AUTORUN
+    eval "$_nx_auto"
+    case $_nx_auto in
+        'alpine install') nx_alpine_ready && echo "Ora tocca LINUX per aprire una finestra dentro Alpine." ;;
+    esac
+fi

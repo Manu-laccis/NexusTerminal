@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.update
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Una finestra del terminale: la sua shell e il momento in cui è partita. */
-class TermTab(val id: Int, val session: TerminalSession, val startedAt: Long)
+class TermTab(val id: Int, val session: TerminalSession, val startedAt: Long, val linux: Boolean = false)
 
 /**
  * Tiene vive le shell del terminale finché l'app è aperta (anche se si cambia scheda),
@@ -97,7 +97,34 @@ object TerminalHub {
         }
     }
 
-    fun newTab() {
+    /** Una finestra che parte già dentro Alpine Linux. Se Alpine non c'è, apre una shell che lo installa. */
+    fun newLinuxTab() {
+        val app = appContext ?: return
+        val proot = TerminalEnv.prootFile(app)
+        if (!TerminalEnv.alpineReady(app) || !proot.exists()) {
+            newTab(autorun = "alpine install")
+            return
+        }
+        try {
+            TerminalEnv.writeAlpineProfile(app)
+        } catch (t: Throwable) {
+            Log.e(TAG, "profilo di Alpine non scritto", t)
+        }
+        val sid = nextId.incrementAndGet()
+        val session = TerminalSession(
+            proot.path,
+            TerminalEnv.home(app).path,
+            TerminalEnv.linuxArgs(app, java.io.File("/storage/emulated/0").canRead()),
+            TerminalEnv.linuxEnvironment(app),
+            2000,
+            sessionClient
+        )
+        session.mSessionName = "linux$sid"
+        _tabs.update { it + TermTab(sid, session, SystemClock.elapsedRealtime(), linux = true) }
+        _activeId.value = sid
+    }
+
+    fun newTab(autorun: String? = null) {
         val app = appContext ?: return
         val sid = nextId.incrementAndGet()
         try {
@@ -109,7 +136,7 @@ object TerminalHub {
             TerminalEnv.SHELL,
             CodeStore.codeDir(app).path,
             arrayOf("sh"),
-            TerminalEnv.environment(app, sid),
+            TerminalEnv.environment(app, sid, autorun),
             2000,
             sessionClient
         )

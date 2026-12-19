@@ -202,9 +202,10 @@ internal fun TerminalTab(vm: AiViewModel, onEdit: (String) -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             tabs.forEachIndexed { i, t ->
-                KeyButton("${i + 1}", highlight = t.id == active?.id) { TerminalHub.select(t.id) }
+                KeyButton(if (t.linux) "L${i + 1}" else "${i + 1}", highlight = t.id == active?.id) { TerminalHub.select(t.id) }
             }
             KeyButton("+") { TerminalHub.newTab() }
+            KeyButton("LINUX") { TerminalHub.newLinuxTab() }
             KeyButton("CHIUDI") { active?.let { TerminalHub.close(it.id) } }
             KeyButton("A-") { TerminalHub.zoom(-1) }
             KeyButton("A+") { TerminalHub.zoom(1) }
