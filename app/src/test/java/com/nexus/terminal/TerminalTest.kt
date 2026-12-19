@@ -116,7 +116,7 @@ class TerminalTest {
         assumeTrue(rc != null && File("/bin/sh").exists())
         val (code, out) = runSh(
             "-c",
-            ". \"\$1\" >/dev/null; for c in python python3 node edit ai curl wget pkg storage overdrive nexus help nx_call; do command -v \$c >/dev/null || { echo mancante \$c; exit 1; }; done",
+            ". \"\$1\" >/dev/null; for c in python python3 node edit ai explain fix review curl wget pkg storage overdrive nexus help nx_call; do command -v \$c >/dev/null || { echo mancante \$c; exit 1; }; done",
             "sh", rc!!.path
         )
         assertEquals(out, 0, code)
