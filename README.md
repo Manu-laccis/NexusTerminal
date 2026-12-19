@@ -27,3 +27,8 @@ file scaricati. Non è verificato su tutti i telefoni: se Android lo blocca, il 
 - **Prompt:** di partenza è in stile cmd (`C:\Nexus\Code>`; la casa è `C:\Users\Nexus`, i file del telefono `D:\`). `tema nexus` torna al classico, `tema win` a quello Windows.
 - **Comandi:** `dir`, `copy`, `xcopy`, `move`, `ren`, `del`, `type`, `md`, `rd /s`, `tree`, `cd..`, `findstr`, `where`, `ver`, `systeminfo`, `ipconfig`, `tasklist`, `taskkill /PID n`, `notepad`. Sono tradotti sui comandi di Android: le opzioni con la barra (`/y`, `/q`) si ignorano e i percorsi si scrivono con `/` (la `\` è un carattere speciale della shell).
 - **Esplora file:** scheda FILE nella Code Room, con le unità C: (codici, casa) e D: (telefono, dopo OVERDRIVE). Tocca per aprire, tieni premuto (o ⋮) per copiare, spostare, rinominare, eliminare.
+
+### Terminale più vero
+- **In background:** le shell restano vive anche se esci dall'app o spegni lo schermo, grazie a un servizio in primo piano con una notifica "Terminale attivo" (tasto Chiudi per spegnere tutte le finestre).
+- **Script:** `./script` non funziona su Android (vieta di eseguire file dell'app). `run script` legge la riga `#!` e usa Python, Node, `sh` oppure Alpine (dopo `alpine install`).
+- **Programmi veri:** `awk`, `less` e `vi` girano dentro Alpine, nella cartella corrente; senza Alpine `vi` apre l'editor dell'app.

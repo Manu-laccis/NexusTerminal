@@ -409,6 +409,7 @@ nx_alpine_install() {
 }
 
 # Esegue un comando dentro Alpine (senza argomenti apre una shell).
+# Con NX_HERE=1 la cartella corrente e' visibile e resta quella di lavoro (serve per awk, less, ...).
 nx_alpine_run() {
     if ! nx_alpine_ready; then
         echo "alpine: non installato. Scrivi: alpine install" >&2
@@ -419,28 +420,41 @@ nx_alpine_run() {
         return 1
     fi
     [ $# -eq 0 ] && set -- /bin/sh -l
-    if ls /storage/emulated/0 >/dev/null 2>&1; then
-        (
-            export PROOT_LOADER="$NEXUS_LIB/libproot-loader.so" PROOT_TMP_DIR="$TMPDIR" PROOT_NO_SECCOMP=1
-            exec "$NEXUS_LIB/libproot.so" --link2symlink --kill-on-exit -0 -r "$NX_ALPINE" \
-                -b /dev -b /proc -b /sys -b /storage/emulated/0:/sdcard -w /root \
-                /usr/bin/env -i HOME=/root TERM="${TERM:-xterm-256color}" LANG=C.UTF-8 \
-                PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$@"
-        )
-    else
-        (
-            export PROOT_LOADER="$NEXUS_LIB/libproot-loader.so" PROOT_TMP_DIR="$TMPDIR" PROOT_NO_SECCOMP=1
-            exec "$NEXUS_LIB/libproot.so" --link2symlink --kill-on-exit -0 -r "$NX_ALPINE" \
-                -b /dev -b /proc -b /sys -w /root \
-                /usr/bin/env -i HOME=/root TERM="${TERM:-xterm-256color}" LANG=C.UTF-8 \
-                PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$@"
-        )
+    set -- /usr/bin/env -i HOME=/root TERM="${TERM:-xterm-256color}" LANG=C.UTF-8 \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$@"
+    _nx_wd=/root
+    if [ -n "$NX_HERE" ]; then
+        _nx_wd=$PWD
     fi
+    set -- -w "$_nx_wd" "$@"
+    if [ -n "$NX_HERE" ]; then
+        case $PWD in
+            /sdcard | /sdcard/*) ;;
+            *) set -- -b "$PWD" "$@" ;;
+        esac
+    fi
+    if ls /storage/emulated/0 >/dev/null 2>&1; then
+        set -- -b /storage/emulated/0:/sdcard "$@"
+    fi
+    set -- "$NEXUS_LIB/libproot.so" --link2symlink --kill-on-exit -0 -r "$NX_ALPINE" -b /dev -b /proc -b /sys "$@"
+    (
+        export PROOT_LOADER="$NEXUS_LIB/libproot-loader.so" PROOT_TMP_DIR="$TMPDIR" PROOT_NO_SECCOMP=1
+        exec "$@"
+    )
     _nx_rc=$?
     if [ "$_nx_rc" = 126 ]; then
         echo "alpine: Android ha bloccato proot su questo telefono (codice 126)" >&2
     fi
     return "$_nx_rc"
+}
+
+# Come nx_alpine_run, ma nella cartella corrente.
+nx_here() {
+    NX_HERE=1
+    nx_alpine_run "$@"
+    _nx_hr=$?
+    NX_HERE=
+    return "$_nx_hr"
 }
 
 alpine() {
@@ -464,6 +478,54 @@ alpine() {
     esac
 }
 
+# Programmi veri che Android non ha: se Alpine e' installato girano li' dentro.
+awk() { nx_here awk "$@"; }
+less() { nx_here less "$@"; }
+more() { nx_here less "$@"; }
+vi() {
+    if nx_alpine_ready; then nx_here vi "$@"; else edit "$@"; fi
+}
+
+# Android non esegue ./script: run legge la riga #! e usa Python, Node, sh oppure Alpine.
+run() {
+    if [ $# -lt 1 ]; then
+        echo 'uso: run script [argomenti]   (come ./script: guarda la riga #! e sceglie il programma)' >&2
+        return 2
+    fi
+    _nx_f=$1
+    shift
+    if [ ! -f "$_nx_f" ]; then
+        echo "run: $_nx_f: file non trovato" >&2
+        return 1
+    fi
+    _nx_l=''
+    read -r _nx_l < "$_nx_f"
+    _nx_i=''
+    case $_nx_l in
+        '#!'*) _nx_i=$(printf '%s' "$_nx_l" | sed -e 's/^#! *//' -e 's|^/usr/bin/env  *||' -e 's|^[^ ]*/||' -e 's/ .*//') ;;
+    esac
+    if [ -z "$_nx_i" ]; then
+        case $_nx_f in
+            *.py) _nx_i=python ;;
+            *.js) _nx_i=node ;;
+            *) _nx_i=sh ;;
+        esac
+    fi
+    case $_nx_i in
+        python | python3 | python3.*) python "$_nx_f" "$@" ;;
+        node | nodejs) node "$_nx_f" "$@" ;;
+        sh | ash | dash | mksh) sh "$_nx_f" "$@" ;;
+        *)
+            if nx_alpine_ready; then
+                nx_here "$_nx_i" "$_nx_f" "$@"
+            else
+                echo "run: serve '$_nx_i'. Scrivi: alpine install, poi: alpine apk add $_nx_i" >&2
+                return 127
+            fi
+            ;;
+    esac
+}
+
 # ----------------------------------------------------------------------------- aiuto
 
 nexus() {
@@ -482,6 +544,8 @@ Nexus Terminal - comandi in piu'
   Come in Windows: dir, copy, move, del, ren, type, md, rd /s, tree, cd.., findstr, where, ver,
                          systeminfo, ipconfig, tasklist, taskkill /PID n, notepad file
   tema win | nexus       cambia il prompt (C:\Nexus\Code> oppure nexus:code $)
+  run script [argomenti] come ./script (che Android non permette): usa la riga #! (python, node, sh, o Alpine)
+  awk, less, vi          programmi veri: dopo alpine install girano dentro Alpine
   alpine install         (sperimentale) scarica un piccolo Linux Alpine dentro l'app
   alpine                 apre la shell di Alpine; dentro: apk add git, apk add vim ...
   sh script.sh           esegue uno script (./script non funziona su Android)

@@ -120,6 +120,16 @@ internal fun TerminalTab(vm: AiViewModel, onEdit: (String) -> Unit) {
     val alt by TerminalHub.alt.collectAsState()
     val active = tabs.firstOrNull { it.id == activeId } ?: tabs.firstOrNull()
 
+    // Se tutte le finestre sono state chiuse (tasto CHIUDI della notifica), ne riparte una.
+    LaunchedEffect(tabs.isEmpty()) {
+        if (tabs.isEmpty()) {
+            try {
+                TerminalHub.ensure(context)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     if (askDialog) {
         AlertDialog(
             onDismissRequest = { askDialog = false },

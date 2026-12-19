@@ -85,6 +85,16 @@ object TerminalHub {
             PyBridge.warmUp(app)
         }
         if (_tabs.value.isEmpty()) newTab()
+        // Le shell restano vive anche con l'app in background.
+        TerminalService.start(app)
+    }
+
+    /** Chiude tutte le finestre (tasto CHIUDI della notifica). Una nuova si apre riaprendo la scheda. */
+    fun shutdown() {
+        for (tab in _tabs.value.toList()) {
+            remove(tab)
+            tab.session.finishIfRunning()
+        }
     }
 
     fun newTab() {
